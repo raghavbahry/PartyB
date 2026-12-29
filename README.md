@@ -119,7 +119,7 @@ Each has its own genes (cast, costume, fabric, material, species, twist and so o
 
 Six people with real anatomy, skin, eyes and hair, all adults, always clothed. They move the way real dancers moved: Temple is danced from recordings of a trained Bharatanatyam dancer, and the two in Tango were recorded together. Nobody has recorded a pole, hoop, silk, chair, fan or kick-line routine we could use, so those are written by hand, pose by pose: hands stay locked to what they hold, and a spin speeds up when the body tucks in. Umbra finds the beat inside every recording and bends it to yours, so the foot that hit the studio floor hits it on your kick. Joints move one after the other, never all at once, and slow wandering turns are unwound so they dance to the room.
 
-On top of that, live and in code: hand gestures, eyes that find the room, hips, spins that speed up as a build climbs, thousands of strands of hair, skirts and silks with real weight and air under them, jewellery that swings, one real lamp with real shadows, and reflections in the floor. The costumes are cut to each body and their patterns are woven by formula, so no two nights are dressed the same.
+On top of that, live and in code: hand gestures, eyes that find the room, hips, spins that speed up as a build climbs, thousands of strands of hair, skirts and silks with real weight and air under them, jewellery that swings, one real lamp with real shadows, coloured footlights that throw them three times life size onto the back wall and change sides on the beat, and reflections in the floor. The costumes are cut to each body and their patterns are woven by formula, so no two nights are dressed the same.
 
 ## Keys on the stage computer
 
