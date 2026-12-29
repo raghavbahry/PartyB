@@ -213,7 +213,7 @@ vec4 scene_(){
     Mat m = Mat(t * uTone.rgb, .46, 0., 1., .12, ao, 0., vec3(0.), 0., vec3(0.));
     if (k < 1.) {
       n = bump(n, vP, g * .0035, 1.); vec3 pore = vec3(noise(vR * 900.), noise(vR * 900. + 7.), noise(vR * 900. + 13.)) - .5; n = normalize(n + pore * .1 * smoothstep(.004, .0008, length(fwidth(vR))));
-      float head = smoothstep(1., 1.06, vZ.x) * step(vZ.y, -.05), brow = step(uBody.w * 0. + uFaceY.x, vR.y), sc = mk.r * brow * head, lp = mk.r * (1. - brow) * head * uMake.x, jaw = step(.94, vZ.x) * step(vZ.y, -.05), bd = mk.b * jaw * uMake.w;
+      float head = smoothstep(1., 1.06, vZ.x) * step(vZ.y, -.05), brow = max(max(step(uFaceY.x, vR.y), step(.045, abs(vR.x))), step(vR.z, .075)), sc = mk.r * brow * head, lp = mk.r * (1. - brow) * head * uMake.x, jaw = step(.94, vZ.x) * step(vZ.y, -.05), bd = mk.b * jaw * uMake.w;
       m.alb = mix(m.alb, uHairC.rgb * 1.6 + m.alb * .04, sc * .93); m.rough = mix(m.rough, .6, sc);               // roots at the hairline
       float hs = noise(vec3(vR.x * 1300., vR.y * 420., vR.z * 1300.)) * .6 + noise(vR * 2300.) * .4, fine = smoothstep(.0016, .0004, length(fwidth(vR))); hs = mix(.5, hs, fine); float cov = smoothstep(hs - .34, hs + .3, bd * 1.15) * smoothstep(0., .25, bd);
       m.alb = mix(m.alb, uHairC.rgb * (.7 + .9 * hs) + m.alb * .1, cov * .93); m.rough = mix(m.rough, .62, cov); m.ao *= 1. - .25 * cov * (1. - hs); // beard
