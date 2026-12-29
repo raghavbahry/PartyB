@@ -2,7 +2,7 @@
 // skeleton. Materials, stage and lighting are genes, so a "dancer" can be liquid
 // chrome in front of a light wall tonight and an x-ray in fog ten minutes later.
 
-import { fract, lerp, smoothstep } from '../core/math.js';
+import { clamp, fract, lerp, smoothstep } from '../core/math.js';
 import { RAY } from '../render/lib.glsl.js';
 import { MAX_BONES, SPECIES, beast, danceAt, human, packBones, serpent } from './figures.js';
 
@@ -12,6 +12,8 @@ uniform int uFN;
 uniform vec4 uFP[8];   // position, scale
 uniform vec4 uFI[8];   // first bone, last bone, mirror, tint
 uniform vec4 uFC[8];   // bounding sphere in figure space
+uniform vec2 uFY[8];   // facing: cos, sin of yaw
+uniform float uNear;   // how far in front of the wall figures may stand
 uniform float uMelt;   // how softly flesh joins
 uniform vec4 uStage;   // floor height, backdrop depth, figure style, backdrop style
 uniform float uWrap;   // scale pattern strength (serpent)
@@ -51,7 +53,7 @@ float map(vec3 p){
   float best = 1e3;
   for (int i = 0; i < uFN; i++){
     if ((gLive & (1 << i)) == 0) continue;
-    vec4 T = uFP[i]; vec3 q = (p - T.xyz) / T.w; q.x *= uFI[i].z;
+    vec4 T = uFP[i]; vec3 q = (p - T.xyz) / T.w; vec2 y = uFY[i]; q.xz = vec2(y.x * q.x - y.y * q.z, y.y * q.x + y.x * q.z); q.x *= uFI[i].z;
     float bnd = length(q - uFC[i].xyz) - uFC[i].w, d;
     if (bnd > .3) d = bnd;
     else { d = bones(q, int(uFI[i].x), int(uFI[i].y)); if (d < .05) d = skin(q, d); }
@@ -64,7 +66,7 @@ ${RAY}
 int cull(vec3 ro, vec3 rd){
   int m = 0;
   for (int i = 0; i < uFN; i++){
-    vec4 T = uFP[i]; vec3 c = T.xyz + vec3(uFC[i].x * uFI[i].z, uFC[i].yz) * T.w; float r = uFC[i].w * T.w;
+    vec4 T = uFP[i]; vec3 k0 = vec3(uFC[i].x * uFI[i].z, uFC[i].yz); vec2 y = uFY[i]; k0.xz = vec2(y.x * k0.x + y.y * k0.z, -y.y * k0.x + y.x * k0.z); vec3 c = T.xyz + k0 * T.w; float r = uFC[i].w * T.w;
     vec3 oc = ro - c; float b = dot(oc, rd), k = dot(oc, oc) - r * r;
     if (b * b - k > 0. && (-b + sqrt(b * b - k)) > 0.) m |= 1 << i;
   }
@@ -173,7 +175,7 @@ vec3 scene(){
   int st = int(uStage.z);
   float far = (uStage.y - 1. - ro.z) / min(rd.z, -.02);
   float tf = rd.y < -1e-3 ? (uStage.x - ro.y) / rd.y : 1e5; if (tf < 0.) tf = 1e5;
-  float t0 = max(0., ro.z - 2.);
+  float t0 = max(0., ro.z - uNear);
   vec3 c = vec3(0);
   if (st == 3){ // x-ray: march through and collect
     float t = t0, glow = 0., core = 0.; float tint = 0.;
@@ -211,25 +213,35 @@ vec3 scene(){
 
 const styleOf = (g, list) => list[Math.min(list.length - 1, Math.floor(g * list.length))];
 
+/** 0 inside the wall, 1 out on the real floor: a leap every `span` beats. */
+function leap(beat, span, share = 0.55, hop = 1) {
+  const x = fract(beat / span) * span, on = clamp(x / hop), off = clamp((x - span * share) / hop), k = smoothstep(0, 1, on) - smoothstep(0, 1, off);
+  const air = (t) => 4 * t * (1 - t);
+  return { out: k, lift: Math.max(on < 1 ? air(on) : 0, off > 0 && off < 1 ? air(off) : 0) };
+}
+
 /** Shared uniform packing for any set of figures. */
 function pack(store, figs) {
   store.bones ||= new Float32Array(MAX_BONES * 8);
+  let near = 1;
   const uniq = [...new Set(figs.map((f) => f.body))];
   const ranges = packBones(uniq, store.bones);
-  const FP = new Float32Array(32), FI = new Float32Array(32), FC = new Float32Array(32);
+  const FP = new Float32Array(32), FI = new Float32Array(32), FC = new Float32Array(32), FY = new Float32Array(16);
   figs.slice(0, 8).forEach((f, i) => {
     const r = ranges[uniq.indexOf(f.body)];
     FP.set([...f.at, f.scale], i * 4);
     FI.set([r[0], r[1], f.flip ? -1 : 1, f.tint || 0], i * 4);
     FC.set([...f.body.centre, f.body.radius], i * 4);
+    FY.set([Math.cos(f.yaw || 0), Math.sin(f.yaw || 0)], i * 2);
+    near = Math.max(near, f.at[2] + (f.body.radius + Math.abs(f.body.centre[2])) * f.scale + 0.1);
   });
-  return { uB: store.bones, uFN: Math.min(8, figs.length), uFP: FP, uFI: FI, uFC: FC };
+  return { uB: store.bones, uFN: Math.min(8, figs.length), uFP: FP, uFI: FI, uFC: FC, uFY: FY, uNear: near };
 }
 
 export const colossus = {
   id: 'colossus', name: 'Colossus', shader: 'bodies', glsl: GLSL,
   about: 'A giant in the room, reaching out of the wall',
-  roles: { break: 1, build: 0.8, drop: 0.7, intro: 0.5 }, rare: true,
+  roles: { break: 1, build: 0.8, drop: 0.7, intro: 0.5 }, rare: true, grounded: true,
   traits: { scale: 1, detail: 0.7, motion: 0.3, light: 0.4, organic: 1 },
   prepare(ctx) {
     const { sig, g, store, seed } = ctx;
@@ -238,12 +250,15 @@ export const colossus = {
     // Breathing, and hands that open as the tension climbs.
     pose.lean += 0.03 * Math.sin(sig.beat * 0.39) + 0.1 * sig.tension;
     const body = human(pose, { fingers: lerp(0.75, 0.08, sig.tension), bulk: 0.96 + 0.14 * g[8] });
-    const s = 1.55 + 0.85 * g[2];
-    const y = -1.25 * s * (0.72 + 0.12 * g[3]);
+    const fl = ctx.room.floor;
+    // On a mapped floor the giant stands on it, one stride out of the wall by the drop.
+    const s = fl ? 1.12 + 0.1 * g[2] : 1.55 + 0.85 * g[2];
+    const y = fl ? fl.y : -1.25 * s * (0.72 + 0.12 * g[3]);
+    const z = fl ? lerp(-0.7, Math.min(0.5, fl.z1 * 0.35), Math.max(sig.tension, sig.dropFade(9))) : -0.95 - 0.25 * s;
     return {
-      ...pack(store, [{ body, at: [0, y, -0.95 - 0.25 * s], scale: s, tint: g[4] }]),
+      ...pack(store, [{ body, at: [0, y, z], scale: s, tint: g[4] }]),
       uMelt: 0.036, uWrap: 0,
-      uStage: [-60, -4.2, styleOf(g[0], [0, 1, 4, 0, 5, 1, 2, 3]), styleOf(g[1], [0, 4, 3, 0, 2, 4])],
+      uStage: [fl ? fl.y : -60, -4.2, styleOf(g[0], [0, 1, 4, 0, 5, 1, 2, 3]), styleOf(g[1], [0, 4, 3, 0, 2, 4])],
     };
   },
 };
@@ -251,7 +266,7 @@ export const colossus = {
 export const dancers = {
   id: 'dancers', name: 'The crew', shader: 'bodies', glsl: GLSL,
   about: 'A troupe that hits every beat together',
-  roles: { groove: 1, peak: 1, drop: 0.9, build: 0.5 },
+  roles: { groove: 1, peak: 1, drop: 0.9, build: 0.5 }, grounded: true,
   traits: { scale: 0.5, detail: 0.6, motion: 0.9, light: 0.6, organic: 1 },
   prepare(ctx) {
     const { sig, g, store, seed, wide } = ctx;
@@ -262,18 +277,20 @@ export const dancers = {
     const b = canon ? human(danceAt(sig.beat - canon, seed, o)) : human(danceAt(sig.beat, seed + 0.31, o));
     const n = [3, 5, 7, 1, 5, 3][Math.floor(g[2] * 5.99)];
     const gap = Math.min(0.92, (wide * 0.92) / Math.max(1, (n - 1) / 2));
-    const figs = [];
+    const figs = [], fl = ctx.room.floor, base = fl ? fl.y : -0.98;
     for (let i = 0; i < n; i++) {
       const k = i - (n - 1) / 2, row = Math.abs(k);
-      const front = g[7] < 0.6;
+      // With a real floor they jump out of the wall onto it, dance there, and jump back.
+      const j = fl ? leap(sig.beat - row, 16) : { out: 0, lift: 0 }, z = -0.75 - ((g[7] < 0.6) ? row : (n - 1) / 2 - row) * 0.38;
       figs.push({
         body: Math.round(row) % 2 ? b : a, flip: k < 0,
-        at: [k * gap, -0.98, -0.75 - (front ? row : (n - 1) / 2 - row) * 0.38], scale: n === 1 ? 1.12 : 1.02 - 0.03 * row, tint: g[4] + row * 0.07,
+        at: [k * gap, base + 0.32 * j.lift, lerp(z, clamp((fl?.z1 || 0) * 0.55, 0.3, 1.05) - row * 0.14, j.out)], scale: (n === 1 ? 1.12 : 1.02 - 0.03 * row) * (fl ? 0.84 : 1), // small enough that raised hands stay on the wall behind
+        tint: g[4] + row * 0.07,
       });
     }
     return {
       ...pack(store, figs), uMelt: 0.034, uWrap: 0,
-      uStage: [-0.98, -4.4, styleOf(g[0], [0, 5, 2, 3, 0, 5, 1, 4]), styleOf(g[1], [1, 3, 2, 4, 0, 1, 3])],
+      uStage: [base, -4.4, styleOf(g[0], [0, 5, 2, 3, 0, 5, 1, 4]), styleOf(g[1], [1, 3, 2, 4, 0, 1, 3])],
     };
   },
 };
@@ -281,7 +298,7 @@ export const dancers = {
 export const hunt = {
   id: 'hunt', name: 'The hunt', shader: 'bodies', glsl: GLSL,
   about: 'Wolves, panthers, horses and stags, one stride per kick',
-  roles: { groove: 0.8, peak: 1, drop: 0.8, build: 0.8 },
+  roles: { groove: 0.8, peak: 1, drop: 0.8, build: 0.8 }, grounded: true,
   traits: { scale: 0.6, detail: 0.6, motion: 1, light: 0.5, organic: 0.9 },
   prepare(ctx) {
     const { sig, g, store, wide } = ctx;
@@ -293,15 +310,21 @@ export const hunt = {
     const n = [1, 3, 2, 4, 1][Math.floor(g[3] * 4.99)];
     const s = n === 1 ? 1.35 : 1.0;
     const dir = g[5] < 0.5;
-    const figs = [];
-    for (let i = 0; i < n; i++) {
+    const figs = [], fl = ctx.room.floor;
+    if (fl) { // they run a loop through the wall: out onto your floor, round, and back in
+      const rx = 0.78 * wide, rz = Math.min(1.15, fl.z1 * 0.5) + 0.35, zc = Math.min(0.35, fl.z1 * 0.2), way = dir ? 1 : -1, m = Math.max(2, n), bs = 0.86;
+      for (let i = 0; i < m; i++) {
+        const th = way * (sig.beat * (Math.PI / 8)) + (i / m) * Math.PI * 2, x = rx * Math.cos(th), z = zc + rz * Math.sin(th), tx = -Math.sin(th) * rx * way, tz = Math.cos(th) * rz * way, L = Math.hypot(tx, tz) || 1;
+        figs.push({ body: i % 2 ? b : a, yaw: Math.atan2(-tz / L, tx / L), at: [x, fl.y + 0.34 * Math.exp(-((z / 0.3) ** 2)), z], scale: bs, tint: g[4] + i * 0.09 });
+      }
+    } else for (let i = 0; i < n; i++) {
       // They surge past each other over the bar.
       const x = n === 1 ? 0.25 * Math.sin(sig.beat * 0.2) : (i - (n - 1) / 2) * Math.min(1.5, (1.7 * wide) / n) + 0.35 * Math.sin(sig.beat * 0.16 + i * 2.1);
       figs.push({ body: i % 2 ? b : a, flip: !dir, at: [x, n === 1 ? -1.0 : -0.95 + 0.03 * i, -0.8 - (i % 3) * 0.55], scale: s * (1 - 0.06 * (i % 3)), tint: g[4] + i * 0.09 });
     }
     return {
       ...pack(store, figs), uMelt: 0.05, uWrap: 0,
-      uStage: [n === 1 ? -1 : -0.95, -4.4, styleOf(g[0], [0, 5, 3, 2, 4, 5, 0]), styleOf(g[1], [4, 0, 3, 2, 4, 1])],
+      uStage: [fl ? fl.y : n === 1 ? -1 : -0.95, -4.4, styleOf(g[0], [0, 5, 3, 2, 4, 5, 0]), styleOf(g[1], [4, 0, 3, 2, 4, 1])],
     };
   },
 };
@@ -309,15 +332,16 @@ export const hunt = {
 export const leviathan = {
   id: 'leviathan', name: 'Leviathan', shader: 'bodies', glsl: GLSL,
   about: 'A horned serpent swimming from wall to wall',
-  roles: { break: 0.7, build: 1, peak: 0.7, groove: 0.6 }, rare: true,
+  roles: { break: 0.7, build: 1, peak: 0.7, groove: 0.6 }, rare: true, grounded: true,
   traits: { scale: 0.9, detail: 0.8, motion: 0.6, light: 0.45, organic: 1 },
   prepare(ctx) {
     const { sig, g, store, seed, wide } = ctx;
-    const body = serpent(sig.flow * 0.55, sig.beat, seed, { girth: 0.17 + 0.07 * g[2] + 0.015 * sig.kick, coils: 0.8 + 0.7 * g[3], spread: [Math.min(3, 1.05 * wide), 0.72, 0.5 + 0.3 * g[5]] });
+    const fl = ctx.room.floor, zc = fl ? Math.min(0.55, fl.z1 * 0.32) : -0.85, zr = fl ? Math.min(1.1, fl.z1 * 0.45 + 0.25) : 0.5 + 0.3 * g[5];
+    const body = serpent(sig.flow * 0.55, sig.beat, seed, { girth: 0.17 + 0.07 * g[2] + 0.015 * sig.kick, coils: 0.8 + 0.7 * g[3], spread: [Math.min(3, (fl ? 0.56 : 1.05) * wide), fl ? 0.5 : 0.72, zr] });
     body.radius = 1.6 + wide;
     return {
-      ...pack(store, [{ body, at: [0, 0, -0.1], scale: 1, tint: g[4] }]), uMelt: 0.03, uWrap: 1,
-      uStage: [-1.0, -4.0, styleOf(g[0], [0, 1, 4, 0, 3, 2]), styleOf(g[1], [4, 3, 0, 2, 4])],
+      ...pack(store, [{ body, at: [0, fl ? 0.08 : 0, zc + 0.75], scale: 1, tint: g[4] }]), uMelt: 0.03, uWrap: 1, // out of the wall, over the floor, back in
+      uStage: [fl ? fl.y : -1.0, -4.0, styleOf(g[0], [0, 1, 4, 0, 3, 2]), styleOf(g[1], [4, 3, 0, 2, 4])],
     };
   },
 };

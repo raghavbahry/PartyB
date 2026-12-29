@@ -38,11 +38,22 @@ AirPlay sends a picture of a screen, not a video feed the app can address. So th
 
 ## What it does with your walls
 
-You mark four corners per wall. From those Umbra works out the real room: the projector's lens, the angle and distance of each wall, and which walls touch. Then it draws one 3D world and lets you look into it through all of the walls at once.
+You mark four corners per surface. From those Umbra works out the real room: the projector's lens, the angle and distance of each wall, which ones touch, and which way is down. Then it draws one 3D world and lets you look into it through all of the surfaces at once.
+
+![Three walls and a floor, as the crowd sees them](docs/room.jpg)
+
+**The room is solid.** Walls, floors, ceilings and table tops each get a role, and things obey it:
+
+- Objects burst out of one wall, land on your real floor, bounce off each wall at its true angle, and jump back into another
+- Every hop is timed to come down on a beat. Faster music means shorter, quicker hops
+- Dancers and animals leap out onto the floor and back. When the walls shatter, the rubble lands and piles up on the ground
+- Light, shadows, reflections and glow carry on round every corner
+- Changes of scene travel through the room: a dome growing off the floor, a front rolling down the wall and out over the ground, or surface by surface. They last a set number of beats, and get shorter as the energy and speed go up
 
 - 1 to 6 surfaces: rectangles, triangles, hexagons, diamonds, arches, circles, curved walls
-- Corners snap together, so a dancer can step from one wall onto the next
-- **Scan the room** does the marking for you. The projector flashes striped patterns, a phone camera watches, and the walls are found, straightened and joined. The camera needs the online (https) version
+- Corners snap together, and the phone shows a 3D model of your room with the angle at every corner
+- **Add the floor** works out where the floor must be from the walls you have mapped
+- **Scan the room** does the marking for you. The projector flashes striped patterns, a phone camera watches, and the walls and floor are found, straightened and joined. The camera needs the online (https) version
 - One world across everything, mirrored walls, or each wall on its own
 - Set where the crowd stands, so the depth looks right from there
 
@@ -64,18 +75,18 @@ With a slow wireless projector it plays early by exactly the delay you set. It e
 
 ## The scenes
 
-![All 22 scenes](docs/scenes.jpg)
+![All 23 scenes](docs/scenes.jpg)
 
-22 worlds. Each has up to a dozen genes (material, stage, crew size, species, twist and so on), and the director re-deals them all night along with palettes, cameras, trails and light along the walls.
+23 worlds. Each has up to a dozen genes (material, stage, crew size, species, twist and so on), and the director re-deals them all night along with palettes, cameras, trails and light along the walls.
 
 **Figures:** Colossus, The crew, Visage, The hunt, Leviathan, Medusa
-**Architecture:** Collapse, Kinetic wall, Cathedral, Hyperloop
+**Architecture:** Ricochet, Collapse, Kinetic wall, Cathedral, Hyperloop
 **Matter:** Swarm, Ink, Liquid metal, Growth, Storm, Singularity, Reliquary
 **Light:** Laser cage, Optic, Signal, Seismograph, Rose window
 
 ## Keys on the stage computer
 
-`C` controls, `F` full screen, `B` blackout, `Space` next scene, `D` drop, `M` reshape, `1` this is the one.
+`C` controls, `F` full screen, `B` blackout, `Space` next scene, `D` drop, `M` reshape, `1` this is the one, `V` see the room as the crowd does (handy with no projector plugged in).
 
 ## Look after your guests
 
@@ -89,16 +100,16 @@ Flashing light can trigger seizures in some people. **Guest-safe flashing** is o
 ## For developers
 
 ```
-npm test               unit tests: music, geometry, camera scan, director, server
+npm test               unit tests: music, geometry, physics, camera scan, director, server
 npm run test:browser   the whole product in Chrome (needs playwright and peer)
 npm run build          refresh sw.js after changing any file
 ```
 
 ```
 js/audio/   brain.js (beat, bars, key, build, drop), input.js, demo.js (the track)
-js/map/     geometry.js (corners to 3D room), scan.js (camera calibration)
+js/map/     geometry.js (corners to 3D room), physics.js (what bounces off it), scan.js (camera calibration)
 js/render/  engine.js (frame, trails, bloom, warp), gl.js, lib.glsl.js
-js/scenes/  the 22 worlds, and figures.js (skeletons and choreography)
+js/scenes/  the 23 worlds, and figures.js (skeletons and choreography)
 js/show/    director.js, signal.js (sound to light), palette.js, state.js
 js/core/    link.js (phone to stage), math.js
 ```

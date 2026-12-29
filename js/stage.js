@@ -19,6 +19,7 @@ const canvas = $('out'), startPane = $('start');
 let show = load();
 let engine, brain = new Brain(48000, { sensitivity: show.audio.sensitivity });
 const sig = new Signal();
+let crowd = false; // V: see the room as the crowd would, on a screen with no projector
 let events = [], started = false, editing = null, scan = null, watching = new Map(), errors = 0;
 const stats = { fps: 60, scale: 1 };
 
@@ -43,7 +44,8 @@ function fit() {
   const k = Math.min(1, 2560 / Math.max(w, h)) * show.output.maxScale; // beyond this the GPU is better spent on detail
   w = Math.max(320, Math.round(w * k)); h = Math.max(180, Math.round(h * k));
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-  engine.setRoom(show.surfaces, { ...show.output, routing: show.routing });
+  const room = engine.setRoom(show.surfaces, { ...show.output, routing: show.routing });
+  director.room = { floor: show.routing === 'world' && !!room.floor, angled: show.routing === 'world' && room.joints.some((j) => Math.abs(j.angle - 180) > 8), walls: room.frames.length };
 }
 addEventListener('resize', fit);
 if (engine) {
@@ -166,7 +168,7 @@ function loop(now) {
     const lag = show.audio.latency / 1000 + 0.008;
     sig.update(brain, ear.now(), dt, { latency: lag, speed: show.speed * (0.7 + 0.6 * show.intensity), events: ev });
     const look = director.update(sig, ev, show, dt, { key: brain.key, major: brain.major }, lag);
-    look.gamma = show.output.gamma;
+    look.gamma = show.output.gamma; look.crowd = crowd;
     if (scan) {
       if (now - scan.at > 6000) scan = null; else { look.scan = scan; if (++scan.frames === 3) link.send({ t: 'scanned', i: scan.i }, scan.id); }
     }
@@ -222,7 +224,7 @@ addEventListener('keydown', (e) => {
   if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || !started) return;
   const k = e.key.toLowerCase();
   if (k === 'c') toggleDrawer(); else if (k === 'f') toggleFull(); else if (k === 'b') director.command('blackout', !director.hold.blackout);
-  else if (k === ' ' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); director.command('next'); } else if (k === 'd') director.command('drop'); else if (k === 'm') director.command('mutate'); else if (k === '1') brain.setOne();
+  else if (k === ' ' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); director.command('next'); } else if (k === 'd') director.command('drop'); else if (k === 'm') director.command('mutate'); else if (k === '1') brain.setOne(); else if (k === 'v') { crowd = !crowd; say(crowd ? 'Showing what the crowd sees. Press V again for the projector picture.' : 'Projector picture', 3500); }
 });
 
 // ---- second screen ------------------------------------------------------------------------------

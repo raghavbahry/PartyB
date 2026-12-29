@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyH, homography4, homographyLSQ, m3, rng, v3 } from '../js/core/math.js';
-import { defaultSurfaces, makeSurface, snapCorner, soloFrame, solveRoom, surfaceViewProj, warpOffset } from '../js/map/geometry.js';
+import { defaultSurfaces, levelFromWalls, makeSurface, snapCorner, soloFrame, solveRoom, surfaceViewProj, warpOffset } from '../js/map/geometry.js';
 import { patternAt, scanPlan, solveScan } from '../js/map/scan.js';
 
 const ASPECT = 16 / 9;
@@ -161,4 +161,75 @@ test('camera scan: refuses a dark room politely', () => {
   const r = solveScan(plan, plan.steps.map(() => new Float32Array(w * h).fill(9)), w, h);
   assert.equal(r.ok, false);
   assert.equal(r.reason, 'dark');
+});
+
+// ---- floors, ceilings and platforms --------------------------------------------
+// Three angled walls standing on a floor, projector up high and tilted down.
+const bay = {
+  left: [[-2.6, -1.1, 3.0], [-1.1, -1.1, 4.2], [-1.1, 1.1, 4.2], [-2.6, 1.1, 3.0]],
+  mid: [[-1.1, -1.1, 4.2], [1.1, -1.1, 4.2], [1.1, 1.1, 4.2], [-1.1, 1.1, 4.2]],
+  right: [[1.1, -1.1, 4.2], [2.4, -1.1, 2.9], [2.4, 1.1, 2.9], [1.1, 1.1, 4.2]],
+  floor: [[-1.7, 1.1, 4.2], [1.7, 1.1, 4.2], [1.7, 1.1, 2.4], [-1.7, 1.1, 2.4]],
+};
+const high = lens([0.3, -0.9, -0.6], 0.05, 0.3, 0.95);
+const bayRoom = (kinds = {}) => solveRoom(['left', 'mid', 'right', 'floor'].map((k) => makeSurface(project(high, bay[k]), { id: k, kind: kinds[k] || 'auto' })), { aspect: ASPECT, throwRatio: 0.95 / ASPECT });
+
+test('three angled walls and a floor: roles, gravity and angles', () => {
+  const room = bayRoom(), by = Object.fromEntries(room.frames.map((f) => [f.id, f]));
+  assert.deepEqual(room.frames.map((f) => f.kind), ['wall', 'wall', 'wall', 'floor']);
+  assert.ok(by.floor.N[1] > 0.9999, 'gravity is straight down into the floor');
+  for (const k of ['left', 'mid', 'right']) assert.ok(Math.abs(by[k].N[1]) < 0.09, `${k} stands upright (${by[k].N[1].toFixed(3)})`);
+  const between = (a, b) => 180 - deg(Math.acos(v3.dot(by[a].N, by[b].N)));
+  const truthL = 180 - deg(Math.atan2(1.2, 1.5)), truthR = 180 - deg(Math.atan2(1.3, 1.3));
+  assert.ok(Math.abs(between('left', 'mid') - truthL) < 6, `left corner ${between('left', 'mid').toFixed(1)} vs ${truthL.toFixed(1)}`);
+  assert.ok(Math.abs(between('mid', 'right') - truthR) < 6, `right corner ${between('mid', 'right').toFixed(1)} vs ${truthR.toFixed(1)}`);
+  assert.ok(Math.abs(room.floor.y + 1) < 0.08, `floor sits at the feet of the walls (${room.floor.y.toFixed(3)})`);
+  assert.ok(room.floor.z1 > 1.2, 'floor comes out toward the audience');
+  assert.equal(room.links, 3, 'everything is joined, though only its back edge rests on the walls');
+  assert.ok(room.eye[1] > room.floor.y + 0.4 && room.eye[2] > room.floor.z1);
+});
+
+test('the floor can be deduced from the walls alone', () => {
+  const walls = ['left', 'mid', 'right'].map((k) => makeSurface(project(high, bay[k]), { id: k }));
+  const got = levelFromWalls(walls, { aspect: ASPECT, throwRatio: 0.95 / ASPECT });
+  assert.ok(got, 'found');
+  // Lift the answer back into the real room: it must lie on the real floor.
+  for (const c of got.corners) { const [o, d] = high.ray(c[0], c[1]); const t = (1.1 - o[1]) / d[1]; const P = v3.mad(o, d, t); assert.ok(t > 0); assert.ok(P[2] > 0.9 && P[2] < 4.6, `z ${P[2].toFixed(2)}`); }
+  const room = solveRoom([...walls, makeSurface(got.corners, { id: 'floor', kind: 'floor' })], { aspect: ASPECT, throwRatio: 0.95 / ASPECT });
+  assert.ok(room.frames[3].N[1] > 0.999 && Math.abs(room.frames[1].N[1]) < 0.09);
+});
+
+test('projecting the solved room lands back on the corners you set', () => {
+  const room = bayRoom();
+  for (const f of room.frames) f.corners.forEach((p, i) => { const q = room.project(p); assert.ok(Math.hypot(q[0] - f.surface.corners[i][0], q[1] - f.surface.corners[i][1]) < 1e-6); });
+});
+
+test('a table top is a platform above the floor', () => {
+  const table = [[-0.5, 0.4, 3.4], [0.5, 0.4, 3.4], [0.5, 0.4, 2.8], [-0.5, 0.4, 2.8]];
+  const face = [[-0.5, 0.4, 2.8], [0.5, 0.4, 2.8], [0.5, 1.1, 2.8], [-0.5, 1.1, 2.8]];
+  const s = [['mid', bay.mid], ['floor', bay.floor], ['table', table], ['face', face]].map(([id, q]) => makeSurface(project(high, q), { id }));
+  const room = solveRoom(s, { aspect: ASPECT, throwRatio: 0.95 / ASPECT }), by = Object.fromEntries(room.frames.map((f) => [f.id, f]));
+  assert.equal(by.table.kind, 'floor'); assert.equal(by.face.kind, 'wall');
+  assert.ok(by.table.O[1] > by.floor.O[1] + 0.4, `table at ${by.table.O[1].toFixed(2)}, floor at ${by.floor.O[1].toFixed(2)}`);
+  assert.ok(Math.abs(room.floor.y - by.floor.O[1]) < 0.05, 'the lowest one is the ground');
+});
+
+test('a ceiling hangs from the top of the wall', () => {
+  const low = lens([0, 0.8, -0.4], 0, 0.22, 1.2);
+  const ceil = [[-1.1, -1.1, 2.2], [1.1, -1.1, 2.2], [1.1, -1.1, 4.2], [-1.1, -1.1, 4.2]];
+  const s = [['mid', bay.mid], ['ceil', ceil]].map(([id, q]) => makeSurface(project(low, q), { id }));
+  const room = solveRoom(s, { aspect: ASPECT, throwRatio: 1.2 / ASPECT });
+  assert.deepEqual(room.frames.map((f) => f.kind), ['wall', 'ceiling']);
+  assert.ok(room.frames[1].N[1] < -0.95 && Math.abs(room.joints[0].angle - 90) < 5, `angle ${room.joints[0].angle.toFixed(1)}`);
+});
+
+test('camera scan: finds the floor as well as the wall', () => {
+  const wall = [[-1.6, -1.3, 4], [1.6, -1.3, 4], [1.6, 1.1, 4], [-1.6, 1.1, 4]], ground = [[-3, 1.1, 4], [3, 1.1, 4], [3, 1.1, 0.8], [-3, 1.1, 0.8]];
+  const P = lens([0.2, -0.8, -0.4], 0.03, 0.27, 1.0), C = lens([-0.3, -0.35, -1.6], -0.02, 0.1, 1.15);
+  const plan = scanPlan(1920, 1080, 12), w = 480, h = 270;
+  const r = solveScan(plan, simulate([wall, ground], P, C, plan, w, h, { noise: 4 }), w, h, { room: { aspect: ASPECT, throwRatio: 1.0 / ASPECT } });
+  assert.deepEqual(r.surfaces.map((s) => s.kind), ['wall', 'floor'], `planes ${r.planes}`);
+  for (const c of r.surfaces[1].corners) { const [o, d] = P.ray(c[0], c[1]), t = (1.1 - o[1]) / d[1], X = v3.mad(o, d, t); assert.ok(X[2] > 1.2 && X[2] < 4.5 && Math.abs(X[0]) < 2.6, `on the ground at ${X.map((v) => v.toFixed(2))}`); }
+  const room = solveRoom(r.surfaces.map((s) => makeSurface(s.corners, { kind: s.kind })), { aspect: ASPECT, throwRatio: 1.0 / ASPECT });
+  assert.ok(room.floor && Math.abs(room.joints[0].angle - 90) < 6, `wall meets floor at ${room.joints[0].angle.toFixed(1)}`);
 });

@@ -3,6 +3,7 @@
 
 import { clamp, lerp, rng, smoothstep, TAU, v3 } from '../core/math.js';
 import { surfaceViewProj } from '../map/geometry.js';
+import { roomUniforms } from './ricochet.js';
 import { MAX_BONES, SPECIES, beast, danceAt, human, packBones } from './figures.js';
 
 const SIM = `#version 300 es
@@ -187,7 +188,7 @@ vec3 curl(vec3 p){ const float e = .08; vec3 dx = vec3(e, 0, 0), dy = vec3(0, e,
 export const swarm = {
   id: 'swarm', name: 'Swarm', about: 'A quarter of a million particles that become dancers, animals, sand and galaxies',
   roles: { groove: 0.9, break: 0.9, build: 1, drop: 1, peak: 0.8 },
-  traits: { scale: 0.6, detail: 0.9, motion: 0.9, light: 0.4, organic: 0.7 }, particles: true,
+  traits: { scale: 0.6, detail: 0.9, motion: 0.9, light: 0.4, organic: 0.7 }, particles: true, grounded: true,
   step(ctx) {
     const { gpu, sig, g, store, dt, seed, wide } = ctx;
     const n = ctx.q > 0.85 ? 512 : ctx.q > 0.6 ? 400 : 256;
@@ -209,17 +210,19 @@ export const swarm = {
         const b = body.bones[i];
         total += (v3.len(v3.sub([b[4], b[5], b[6]], [b[0], b[1], b[2]])) + b[3]) * (b[3] + b[7]);
       }
-      at = mode === 0 ? [0, -1.0, -0.35, 1.12] : [0.1, -0.85, -0.4, 1.3];
+      const fl = ctx.room.floor, z = fl ? Math.min(0.75, fl.z1 * 0.45) : -0.35;
+      at = mode === 0 ? [0, fl ? fl.y : -1.0, z, 1.12] : [0.1, fl ? fl.y : -0.85, z, fl ? 1.05 : 1.3];
     }
-    const b = ctx.room.bounds || { lo: [-1.8, -1, 0], hi: [1.8, 1, 0] };
+    const b = ctx.room.bounds || { lo: [-1.8, -1, 0], hi: [1.8, 1, 0] }, fl = ctx.room.floor;
+    if (store.for !== ctx.room) { store.for = ctx.room; store.solid = roomUniforms(ctx.room); }
     const u = {
       uPos: store.pos.read, uVel: store.vel.read, uH: Math.min(dt, 1 / 30), uT: sig.flow, uMode: mode, uFresh: store.fresh ? 1 : 0, uSd: seed,
       uKick: sig.kick, uHit: sig.kickHit, uTen: sig.tension, uDropHit: sig.dropHit, uEn: sig.energy, uBeat: sig.beat, uWide: wide, uG4: [g[3], g[4], g[5], g[6]],
-      uLo: b.lo[1], uB: bones || store.zero || (store.zero = new Float32Array(MAX_BONES * 8)), uNB: store.nb || 0, uTot: total, uAt: at, uN: n, uBand: sig.bands,
+      ...store.solid, uZ: fl ? [0, fl.z1] : [-1.4, 0.1], uLo: fl ? fl.y : b.lo[1], uB: bones || store.zero || (store.zero = new Float32Array(MAX_BONES * 8)), uNB: store.nb || 0, uTot: total, uAt: at, uN: n, uBand: sig.bands,
     };
     const head = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
-out vec4 o; uniform sampler2D uPos, uVel; uniform float uH, uT, uSd, uKick, uHit, uTen, uDropHit, uEn, uBeat, uWide, uLo, uTot; uniform int uMode, uFresh, uNB, uN; uniform vec4 uG4, uAt, uBand; uniform vec4 uB[${MAX_BONES * 2}];
+out vec4 o; uniform sampler2D uPos, uVel; uniform float uH, uT, uSd, uKick, uHit, uTen, uDropHit, uEn, uBeat, uWide, uLo, uTot; uniform int uMode, uFresh, uNB, uN; uniform vec4 uG4, uAt, uBand; uniform vec2 uZ; uniform vec4 uB[${MAX_BONES * 2}]; uniform vec4 uRO[6], uRU[6], uRV[6]; uniform vec3 uRN[6]; uniform int uRC;
 ${NOISE}
 const float TAU = 6.2831853;
 vec3 ball(uint i){ float a = h(i) * TAU, z = h(i + 1u) * 2. - 1.; return vec3(sqrt(1. - z * z) * vec2(cos(a), sin(a)), z); }
@@ -245,9 +248,11 @@ void main(){ ivec2 c = ivec2(gl_FragCoord.xy); uint id = uint(c.x + c.y * uN) + 
   f += (vec3(0., 0., -.4) - p) * uTen * uTen * 16. * (.4 + r1); // everything is pulled in before the drop
   vec3 away = p - vec3(0., -.1, -.6); v += normalize(away + 1e-3) * uDropHit * (3. + 9. * r2) ;
   v += f * uH; v *= exp(-drag * uH); float sp = length(v); if (sp > 14.) v *= 14. / sp;
+  if (uMode == 3) for (int s = 0; s < uRC; s++){ if (uRO[s].w > .5) continue; vec3 q = p - uRO[s].xyz; float d = dot(q, uRN[s]), a = dot(q, uRU[s].xyz); if (d < .015 && a > 0. && a < uRU[s].w && dot(v, uRN[s]) < 0.) v -= 1.55 * dot(v, uRN[s]) * uRN[s]; } // grains bounce off each wall
   if (uFresh == 1) v = vec3(0); o = vec4(v, 0.); }`);
     const move = prog(ctx, 'sw.pos', `${head}
-  p += v * uH; if (uMode == 3) { if (p.y < uLo + .01) p.y = uLo + .01 + (uLo + .01 - p.y) * .25; float X = uWide * 1.02; if (abs(p.x) > X) p.x = sign(p.x) * X - (p.x - sign(p.x) * X); if (P.w < 0.) { p = vec3((h(id + uint(uT * 60.)) * 2. - 1.) * X, 1.15 + r1 * .5, -.1 - .9 * r2); } p.z = clamp(p.z, -1.4, .1); }
+  p += v * uH; if (uMode == 3) { if (p.y < uLo + .01) p.y = uLo + .01 + (uLo + .01 - p.y) * .25; float X = uWide * 1.02; if (abs(p.x) > X) p.x = sign(p.x) * X - (p.x - sign(p.x) * X); if (P.w < 0.) { p = vec3((h(id + uint(uT * 60.)) * 2. - 1.) * X, 1.15 + r1 * .5, mix(uZ.x + .05, uZ.y, r2)); } p.z = clamp(p.z, uZ.x, uZ.y);
+    if (uZ.y > .2) for (int s = 0; s < uRC; s++){ if (uRO[s].w > .5) continue; vec3 q = p - uRO[s].xyz; float d = dot(q, uRN[s]), a = dot(q, uRU[s].xyz); if (d < .012 && a > 0. && a < uRU[s].w) p += uRN[s] * (.012 - d); } }
   float life = P.w - uH * (uMode == 3 ? .22 : .08) * (.5 + r1); if (life < 0. && uMode != 3) life = 1.; if (uMode == 3 && P.w < 0.) life = 1.;
   if (dot(p, p) > 60.) p = ball(id) * 1.5; if (uFresh == 1) { p = uMode == 0 || uMode == 4 ? body(id) + ball(id) * .2 : vec3((r1 * 2. - 1.) * uWide, r2 * 2. - 1., -h(id) * 1.2); life = h(id * 5u); }
   o = vec4(p, life); }`);
@@ -271,7 +276,7 @@ void main(){ ivec2 c = ivec2(gl_VertexID % uN, gl_VertexID / uN); vec4 P = texel
   vec3 col = mix(cyc(uPhrase + .16 * r + sp * .06 + P.y * .16), uPal[4], clamp(sp * .035 + big * .5 + uHat * step(.985, r), 0., 1.)); float fade = smoothstep(0., .08, P.w) * smoothstep(1., .92, P.w); if (uMode < .5 || uMode > 3.5) fade = 1.;
   vC = vec4(col, uAmp * fade * (.55 + .9 * uPulse) * (1. + 6. * big + 9. * uHat * step(.99, r)) * clamp(1.6 - q.w * .12, .3, 1.4)); }`);
     gpu.bind(target); gpu.blend('add');
-    p.use({ ...common, uPos: store.pos.read, uVel: store.vel.read, uVP: surfaceViewProj(view, view.eye), uRes: [target.w, target.h], uSize: (target.h / 1080) * 9.5, uAmp: 0.5 * (512 * 512) / (store.n * store.n) * clamp(700 / target.h, 0.5, 2.4) * 0.12, uN: store.n, uMode: store.mode });
+    p.use({ ...common, uPos: store.pos.read, uVel: store.vel.read, uVP: surfaceViewProj(view, view.eye), uRes: [target.w, target.h], uSize: (target.h / 1080) * 9.5, uAmp: (store.mode === 3 && ctx.room.floor ? 0.3 : 1) * 0.5 * (512 * 512) / (store.n * store.n) * clamp(700 / target.h, 0.5, 2.4) * 0.12, uN: store.n, uMode: store.mode });
     gl.drawArrays(gl.POINTS, 0, store.n * store.n);
     gpu.blend(null); void sig;
   },
@@ -324,7 +329,7 @@ export function shatter(w, h, n, seed, thick = 0.09) {
 
 export const collapse = {
   id: 'collapse', name: 'Collapse', about: 'Your actual walls crack, burst, fall under gravity and rebuild themselves',
-  roles: { drop: 1, build: 0.9, peak: 0.8, groove: 0.5 }, mesh: true,
+  roles: { drop: 1, build: 0.9, peak: 0.8, groove: 0.5 }, mesh: true, grounded: true,
   traits: { scale: 0.6, detail: 0.7, motion: 0.8, light: 0.5, organic: 0 },
   step(ctx) {
     const { gpu, sig, g, store, seed } = ctx; const gl = gpu.gl;
@@ -332,7 +337,9 @@ export const collapse = {
     if (store.key !== key) {
       this.dispose(ctx); store.key = key;
       const area = ctx.room.views.reduce((s, v) => s + v.size[0] * v.size[1], 0), dens = lerp(26, 60, g[1]);
-      store.parts = ctx.room.views.map((v, i) => {
+      // The floor stays whole: it is what the rubble lands on.
+      const break_ = ctx.room.floor ? ctx.room.views.filter((v) => v.kind !== 'floor') : ctx.room.views;
+      store.parts = (break_.length ? break_ : ctx.room.views).map((v, i) => {
         const data = shatter(v.size[0], v.size[1], Math.round(clamp((dens * v.size[0] * v.size[1] * 7) / Math.max(area, 7), 12, 320)), Math.floor(seed * 1e6) + i * 7);
         const vao = gl.createVertexArray(), vbo = gl.createBuffer();
         gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
@@ -347,7 +354,8 @@ export const collapse = {
     if (sig.state === 'build') { heal = smoothstep(0.05, 0.75, sig.tension); fall = heal >= 1 ? -1 : 1.6; }
     else if (sig.dropAge < 12 * beat) { fall = sig.dropAge; heal = smoothstep(8 * beat, 12 * beat, sig.dropAge); }
     else if (b >= 16 && b < 30) { fall = (b - 16) * beat; heal = smoothstep(9, 14, b - 16); }
-    store.u = { uFall: fall, uHeal: heal, uCrack: clamp(0.12 + 0.9 * sig.kick * sig.energy + 0.8 * sig.tension), uImpact: [Math.sin(sig.phraseIndex * 2.4 + seed * 50) * 0.8, 0.4 * Math.cos(sig.phraseIndex * 1.7 + seed * 9), 0] };
+    const fl = ctx.room.floor;
+    store.u = { uGround: fl ? fl.y : -99, uFall: fall, uHeal: heal, uCrack: clamp(0.12 + 0.9 * sig.kick * sig.energy + 0.8 * sig.tension), uImpact: [Math.sin(sig.phraseIndex * 2.4 + seed * 50) * 0.8, 0.4 * Math.cos(sig.phraseIndex * 1.7 + seed * 9), 0] };
   },
   after(ctx, target, view) {
     const { gpu, store, common, g } = ctx; const gl = gpu.gl;
@@ -366,18 +374,22 @@ void main(){ vec3 n = normalize(vN), rd = normalize(vW - uEye); if (dot(n, rd) >
   c += uPal[0] * back * sat(dot(n, normalize(vec3(0., 0., -1.4) - vW))) * .9;
   outColor = vec4(min(c, vec3(40.)), 1.); }`, `#version 300 es
 precision highp float; layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec4 aC;
-uniform vec3 uSO, uSU, uSV, uSN, uImpact, uCamT; uniform mat3 uCam; uniform mat4 uVP; uniform float uFall, uHeal, uCrack, uSpin; out vec3 vW, vN; out vec4 vD;
+uniform vec3 uSO, uSU, uSV, uSN, uImpact, uCamT; uniform mat3 uCam; uniform mat4 uVP; uniform float uFall, uHeal, uCrack, uSpin, uGround; out vec3 vW, vN; out vec4 vD;
 float h(float x){ return fract(sin(x * 127.1 + 3.7) * 43758.5453); }
 mat3 rotm(vec3 a, float t){ float c = cos(t), s = sin(t), k = 1. - c; return mat3(k*a.x*a.x+c, k*a.x*a.y+s*a.z, k*a.x*a.z-s*a.y, k*a.x*a.y-s*a.z, k*a.y*a.y+c, k*a.y*a.z+s*a.x, k*a.x*a.z+s*a.y, k*a.y*a.z-s*a.x, k*a.z*a.z+c); }
 void main(){ mat3 F = mat3(uSU, uSV, uSN); vec3 cen = uSO + uSU * aC.x + uSV * aC.y; float r = aC.z; vec3 rel = cen - uImpact; float dist = length(rel);
   vec3 l = F * aP, n = F * aN; float t = uFall < 0. ? 0. : max(0., uFall - dist * .16 - r * .08);
   float heal = smoothstep(r * .55, r * .55 + .45, uHeal); heal = 1. - pow(1. - heal, 3.); float k = 1. - heal;
   vec3 ax = normalize(vec3(h(r) - .5, h(r + 1.) - .5, h(r + 2.) - .5) + 1e-3);
-  vec3 v0 = normalize(rel + uSN * (.35 + .9 * h(r + 5.)) * (h(r + 6.) < .3 ? 1.6 : -1.)) * (1.1 + 1.9 * h(r + 3.)) / (.45 + dist); v0.y += .7 * h(r + 4.);
-  vec3 off = v0 * t; off.y -= 2.1 * t * t; float ang = t * (1.5 + 5. * h(r + 7.));
+  vec3 v0 = normalize(rel + uSN * (.35 + .9 * h(r + 5.)) * (h(r + 6.) < (uGround > -50. ? .72 : .3) ? 1.6 : -1.)) * (1.1 + 1.9 * h(r + 3.)) / (.45 + dist); v0.y += .7 * h(r + 4.);
+  vec3 off = v0 * t; off.y -= 2.1 * t * t; float rate = 1.5 + 5. * h(r + 7.), ang = t * rate, lie = 0.;
+  if (uGround > -50. && t > 0.) { // rubble hits the real floor, hops once and lies flat
+    float G = uGround + .035 + .05 * h(r + 11.), y0 = cen.y - G, t1 = (v0.y + sqrt(max(v0.y * v0.y + 8.4 * y0, 0.))) / 4.2;
+    if (t > t1) { float vy = .34 * abs(v0.y - 4.2 * t1), t2 = vy / 2.1, s = min(t - t1, t2); off = v0 * t1; off.xz += v0.xz * .45 * s; off.y = -y0 + vy * s - 2.1 * s * s; ang = rate * (t1 + .4 * s); lie = smoothstep(0., max(t2, .08), t - t1); } }
   mat3 R = rotm(ax, ang * k + uCrack * (h(r + 8.) - .5) * .28 * k); if (uFall < 0.) { R = rotm(ax, uCrack * (h(r + 8.) - .5) * .22); }
-  vec3 w = cen + R * (l * .985) + off * k; w += uSN * uCrack * (h(r + 9.) * .22 - .04) * (uFall < 0. ? 1. : heal); w += (uSU * rel.x + uSV * 0.) * uCrack * .012;
-  vW = w; vN = R * n; vD = vec4(r, aC.w, 1. - abs(aN.z), t * k); gl_Position = uVP * vec4(w, 1.); gl_Position.y = -gl_Position.y; }`);
+  vec3 rl = R * l; float ph = h(r + 12.) * 6.28; mat3 flat_ = mat3(vec3(cos(ph), 0., sin(ph)), vec3(-sin(ph), 0., cos(ph)), vec3(0., 1., 0.)); rl = mix(rl, flat_ * aP, lie * k); vec3 rn = normalize(mix(R * n, flat_ * aN, lie * k) + 1e-4);
+  vec3 w = cen + rl * .985 + off * k; w += uSN * uCrack * (h(r + 9.) * .22 - .04) * (uFall < 0. ? 1. : heal); w += (uSU * rel.x + uSV * 0.) * uCrack * .012;
+  vW = w; vN = rn; vD = vec4(r, aC.w, 1. - abs(aN.z), t * k); gl_Position = uVP * vec4(w, 1.); gl_Position.y = -gl_Position.y; }`);
     gpu.bind(target); gl.enable(gl.DEPTH_TEST); gl.clear(gl.DEPTH_BUFFER_BIT);
     p.use({ ...common, ...store.u, uVP: surfaceViewProj(view, view.eye), uEye: view.eye, uStyle: g[0], uSpin: g[4] });
     for (const s of store.parts) {
@@ -390,9 +402,16 @@ void main(){ mat3 F = mat3(uSU, uSV, uSN); vec3 cen = uSO + uSU * aC.x + uSV * a
   uniforms: ({ store }) => store.u || {},
   dispose({ gpu, store }) { for (const s of store.parts || []) { gpu.gl.deleteBuffer(s.vbo); gpu.gl.deleteVertexArray(s.vao); } store.parts = null; store.key = ''; },
   glsl: `
-uniform float uCrack, uFall;
-vec3 scene(){ // what was hiding behind the wall
-  vec2 q = RO.xy + RD.xy * ((-2.6 - RO.z) / min(RD.z, -.05)); float r = length(q);
+uniform float uCrack, uFall, uGround;
+vec3 beyond(vec3 o, vec3 d);
+vec3 scene(){
+  if (uGround > -50. && uN.y > .7) { // the real floor: dark, polished, lit through the hole in the wall
+    vec3 d = normalize(WP - uEye), n = normalize(uN + .03 * vec3(noise(WP * 8.) - .5, 0., noise(WP * 8. + 7.) - .5)), r = reflect(d, n); float open = uFall >= 0. ? 1. : uCrack * .5;
+    float fr = .16 + .84 * pow(1. - sat(dot(n, -d)), 3.); return beyond(WP, r) * fr * open * .8 + mix(uPal[0], uPal[4], .2) * open * .35 / (.4 + WP.z * WP.z * 1.6) * (.4 + .8 * uPulse) + uPal[3] * .05; }
+  return beyond(RO, RD);
+}
+vec3 beyond(vec3 o, vec3 d){ // what was hiding behind the wall
+  if (d.z > -.02) return vec3(0); vec2 q = o.xy + d.xy * ((-2.6 - o.z) / min(d.z, -.05)); float r = length(q);
   float f = fbm(vec3(q * 1.1, uFlow * .2) + fbm3(vec3(q * 2.1, uFlow * .13)) * 1.4);
   vec3 c = ramp(pow(f, 1.7) * exp(-r * .5) * (1.2 + .9 * uPulse)) * 1.2;
   float a = atan(q.x, q.y); c += uPal[1] * pow(noise(vec2(a * 7., uFlow * .4)), 3.) * exp(-r * .7) * (.5 + 1.5 * uPulse);

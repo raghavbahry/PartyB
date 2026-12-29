@@ -57,6 +57,14 @@ try {
     await phone.getByRole('radio', { name: 'Hexagon' }).click(); await until(stage, () => umbra.show.surfaces.some((s) => s.shape === 'hexagon'));
     await stage.waitForTimeout(700); assert.equal((await stage.evaluate(() => JSON.parse(localStorage.getItem('umbra.show')))).surfaces.length, 2);
   });
+  await step('adding a floor builds a room things can bounce in', async () => {
+    await phone.evaluate(() => { const r = window.remote; void r; }); await phone.getByRole('button', { name: 'Remove this wall' }).click(); await until(stage, () => umbra.show.surfaces.length === 1);
+    await stage.evaluate(() => {}); await phone.getByRole('button', { name: 'Add the floor' }).click(); await until(stage, () => umbra.show.surfaces.length === 2 && umbra.engine.room.floor && umbra.director.room.floor);
+    assert.match(await phone.locator('#room p').innerText(), /1 wall, 1 floor/); assert.ok(await phone.locator('#room text.angle').count() === 1);
+    await stage.evaluate(() => umbra.director.command('scene', { id: 'ricochet', now: true })); await until(stage, () => { const e = umbra.engine, s = [...e.stores.values()].find((q) => q.scene === 'ricochet'); return umbra.director.layer.scene === 'ricochet' && s?.store.px?.count > 3; }, null, 60000);
+    await stage.keyboard.press('v'); await stage.waitForTimeout(400); assert.equal(await stage.evaluate(() => umbra.engine.gpu.gl.getError()), 0); await stage.keyboard.press('v');
+    await phone.getByRole('radio', { name: 'Wall', exact: true }).click(); await until(stage, () => !umbra.engine.room.floor); await phone.getByRole('radio', { name: 'Floor or table' }).click(); await until(stage, () => !!umbra.engine.room.floor);
+  });
   await step('camera scan maps the wall by itself', async () => {
     // A stand-in camera: sees the projector's stripes from a crooked angle, half a beat late.
     const cam = watch(await (await phoneCtx()).newPage(), 'scan phone');

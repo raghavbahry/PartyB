@@ -8,8 +8,8 @@ const br = await launch();
 const pg = await br.newPage(); let bad = 0; pg.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('404')) { bad++; console.log('[page]', m.text().slice(0, 300)); } }); pg.on('pageerror', (e) => { bad++; console.log('[error]', e.message); });
 await pg.addInitScript(() => { const g = WebGL2RenderingContext.prototype; window.live = { tex: 0, fbo: 0, buf: 0 }; for (const [c, d, k] of [['createTexture', 'deleteTexture', 'tex'], ['createFramebuffer', 'deleteFramebuffer', 'fbo'], ['createBuffer', 'deleteBuffer', 'buf']]) { const a = g[c], b = g[d]; g[c] = function (...x) { window.live[k]++; return a.apply(this, x); }; g[d] = function (...x) { if (x[0]) window.live[k]--; return b.apply(this, x); }; } });
 await pg.goto(`http://127.0.0.1:${srv.port}/tests/harness.html`); await pg.waitForFunction('window.ready');
-const rooms = [[[[0, 0], [1, 0], [1, 1], [0, 1]]], [[[0.04, 0.2], [0.5, 0.3], [0.5, 0.85], [0.02, 0.95]], [[0.5, 0.3], [0.97, 0.18], [0.99, 0.97], [0.5, 0.85]], [[0.3, 0.02], [0.7, 0.02], [0.68, 0.2], [0.32, 0.2]]]];
-await pg.evaluate(([w, h, r]) => window.room(w, h, r), [W, H, rooms[seed % 2]]);
+const rooms = [[[[0, 0], [1, 0], [1, 1], [0, 1]]], [[[0.04, 0.2], [0.5, 0.3], [0.5, 0.85], [0.02, 0.95]], [[0.5, 0.3], [0.97, 0.18], [0.99, 0.97], [0.5, 0.85]], [[0.3, 0.02], [0.7, 0.02], [0.68, 0.2], [0.32, 0.2]]], [[[0.13138, 0.18465], [0.36539, 0.19573], [0.38014, 0.60528], [0.18114, 0.69059]], [[0.36539, 0.19573], [0.62532, 0.19494], [0.61135, 0.61147], [0.38014, 0.60528]], [[0.62532, 0.19494], [0.85982, 0.18182], [0.80899, 0.71163], [0.61135, 0.61147]], [[0.24796, 0.60173], [0.75072, 0.61521], [0.90126, 0.86429], [0.07776, 0.82806]]]];
+await pg.evaluate(([w, h, r]) => window.room(w, h, r), [W, H, rooms[seed % 3]]);
 await pg.evaluate((seed) => window.begin({ seed, fps: 20, q: 0.6 }), seed);
 const seen = new Map(); let dark = 0, worstDark = 0, peak = 0; const T0 = Date.now();
 for (;;) {

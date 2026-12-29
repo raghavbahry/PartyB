@@ -126,3 +126,18 @@ test('show state survives hostile input', () => {
   assert.ok(s.surfaces.length <= 6 && new Set(s.surfaces.map((x) => x.id)).size === s.surfaces.length);
   assert.deepEqual(sanitise(JSON.parse(JSON.stringify(d))), d);
 });
+
+test('transitions run in musical time and tighten with energy and speed', () => {
+  const d = new Director({ seed: 1 });
+  assert.ok(d.span('break', 0.3, 1) > d.span('groove', 0.6, 1) && d.span('groove', 0.6, 1) > d.span('peak', 0.9, 1));
+  assert.ok(d.span('groove', 0.9, 1) <= d.span('groove', 0.3, 1)); assert.ok(d.span('groove', 0.6, 2.2) < d.span('groove', 0.6, 0.5));
+  for (const s of ['break', 'groove', 'peak', 'build']) for (const e of [0, 0.5, 1]) for (const v of [0.2, 1, 2.5]) { const b = d.span(s, e, v); assert.ok(b >= 0.5 && b <= 16 && Number.isInteger(Math.log2(b))); }
+  // The same change takes the same number of beats at any tempo, so fewer seconds when it is faster.
+  const secs = (bpm) => { const q = new Director({ seed: 3 }), s = new Signal(); s.bpm = bpm; s.state = 'groove'; s.energy = 0.6; q.command('scene', { id: 'tunnel' }); let from = null; for (let f = 0; f < 1200; f++) { s.beat = (f / 60) * (bpm / 60); s.bar = s.beat / 4; const l = q.update(s, [], defaults(), 1 / 60); if (l.from && from === null) from = f; if (from !== null && !l.from) return (f - from) / 60; } return 0; };
+  assert.ok(Math.abs(secs(100) / secs(150) - 1.5) < 0.06, `${secs(100).toFixed(2)} s vs ${secs(150).toFixed(2)} s`);
+});
+
+test('a room with a floor gets the scenes that use it', () => {
+  const count = (floor) => { const d = new Director({ seed: 5 }); d.room = { floor, angled: floor, walls: floor ? 4 : 1 }; let n = 0; for (let i = 0; i < 600; i++) { d.clock += 60; const id = d.choose('groove', defaults()); d.cut(d.makeLayer(id)); if (['ricochet', 'dancers', 'hunt', 'collapse', 'swarm', 'leviathan'].includes(id)) n++; } return n / 600; };
+  assert.ok(count(true) > count(false) * 1.1, `${count(true).toFixed(2)} vs ${count(false).toFixed(2)}`);
+});

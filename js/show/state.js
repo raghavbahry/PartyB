@@ -1,7 +1,7 @@
 // The one document that describes a show. The stage owns it, the remote edits it,
 // and it is saved on the stage device so a crash or a power cut loses nothing.
 
-import { MAX_SURFACES, SHAPES, defaultSurfaces } from '../map/geometry.js';
+import { KINDS, MAX_SURFACES, SHAPES, defaultSurfaces } from '../map/geometry.js';
 import { SCHEMES } from './palette.js';
 import { byId } from '../scenes/index.js';
 
@@ -39,7 +39,7 @@ function cleanSurface(s, i) {
   return {
     id: typeof s.id === 'string' && s.id ? s.id.slice(0, 40) : `s${i}`,
     name: typeof s.name === 'string' ? s.name.slice(0, 40) : `Wall ${i + 1}`,
-    on: s.on !== false, corners, shape: s.shape in SHAPES ? s.shape : 'quad', points: pts && pts.every(Boolean) ? pts : null,
+    on: s.on !== false, corners, kind: pick(s.kind, KINDS, 'auto'), shape: s.shape in SHAPES ? s.shape : 'quad', points: pts && pts.every(Boolean) ? pts : null,
     feather: num(s.feather, 0, 0.2, 0.004), gain: num(s.gain, 0.1, 3, 1), widthCm: num(s.widthCm, 0, 5000, 0),
     tint: Array.isArray(s.tint) && s.tint.length === 3 ? s.tint.map((v) => num(v, 0, 1.5, 1)) : [1, 1, 1],
     warp: warp && warp.every(Boolean) ? warp : null,

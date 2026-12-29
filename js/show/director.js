@@ -35,7 +35,7 @@ export class Director {
     this.mood = 'ember';
     this.palette = this.target = makePalette('ember', { seed: 0.5 });
     this.layer = this.makeLayer('ridges');
-    this.from = null; this.mixT = 1; this.mixDur = 1; this.wipe = 0;
+    this.from = null; this.mixT = 1; this.mixBeats = 1; this.mixStart = 0; this.wipe = 0; this.wipeDir = [1, 0, 0]; this.wipeAt = [0, 0, 0];
     this.next = null; this.request = null;
     this.changedAt = -99; this.lastBar = -1; this.lastBeat = -1;
     this.flash = 0; this.dark = 0; this.darkUntil = 0; this.breath = 0;
@@ -45,6 +45,7 @@ export class Director {
     this.glitch = 0; this.manualDrop = 0; this.hue = 0;
     this.note = 'Waiting for music';
     this.recent = [];
+    this.room = { floor: false, angled: false, walls: 1 }; // told by the stage whenever the mapping changes
   }
 
   makeLayer(scene) {
@@ -70,6 +71,7 @@ export class Director {
       w *= 0.12 + 0.88 * (1 - Math.exp(-away / (s.rare ? 420 : 170)));
       if (cur) w *= 0.45 + 0.75 * TRAITS.reduce((d, t) => d + Math.abs(cur[t] - s.traits[t]), 0);
       if (show.love.includes(s.id)) w *= 1.9;
+      if (this.room.floor || this.room.angled) w *= s.spatial ? 1.9 : s.grounded && this.room.floor ? 1.35 : 1; // use the room you were given
       w = Math.pow(w, 1.7);
       total += w;
       return [s.id, w];
@@ -83,13 +85,31 @@ export class Director {
   /** Decide what comes next early, so its shader is compiled before it is needed. */
   plan(role, show) { this.next = { role, layer: this.makeLayer(this.choose(role, show)) }; }
 
+  /**
+   * How long a change should take, in beats, so it always lands on one. The tempo is
+   * in the unit itself; energy and the speed control stretch or tighten it.
+   */
+  span(st, energy, speed) {
+    const base = { silence: 8, intro: 8, break: 8, build: 4, groove: 4, peak: 2, drop: 1 }[st] ?? 4;
+    return clamp(2 ** Math.round(Math.log2((base * lerp(1.7, 0.65, energy)) / speed)), 0.5, 16);
+  }
+  /** The route a change takes through the room, to suit the moment. */
+  route(st) {
+    const R = this.R, f = this.room.floor, many = this.room.walls > 1, side = R() < 0.5 ? 1 : -1, dn = [0, -0.75, 0.66], lat = [side, 0, 0];
+    const pick = (list) => list[Math.floor(R() * list.length)];
+    if (st === 'break' || st === 'silence' || st === 'intro') return pick([{ type: 0 }, { type: 1 }, { type: 5 }, { type: 3, dir: f ? dn : [0, -1, 0] }]);
+    if (st === 'peak' || st === 'drop') return pick([{ type: 2, at: [0, f ? -1 : 0, 0] }, { type: 3, dir: f ? dn : lat }, { type: many ? 4 : 2, dir: lat }, { type: 2, at: [side * 1.6, -0.6, 0] }]);
+    return pick([{ type: 3, dir: lat }, { type: 3, dir: f ? dn : lat }, { type: many ? 4 : 1, dir: lat }, { type: 1 }, { type: 2, at: [0, 0, -0.2] }]);
+  }
+  path(w) { const o = typeof w === 'number' ? { type: w } : w; return { wipe: o.type, wipeDir: o.dir || [1, 0, 0], wipeAt: o.at || [0, 0, 0] }; }
+
   cut(layer, { beats = 0, wipe = 0, bpm = 128 } = {}) {
     if (!this.ready(layer.scene)) {
       if (this.broken(layer.scene)) { this.next = null; this.pendingBreak = null; if (this.request?.layer === layer) this.request = null; }
       return false;
     }
     this.from = beats ? this.layer : null;
-    this.layer = layer; this.mixDur = Math.max(0.001, (beats * 60) / bpm); this.mixT = beats ? 0 : 1; this.wipe = wipe;
+    this.layer = layer; this.mixBeats = beats; this.mixStart = this.beatNow || 0; this.mixT = beats ? 0 : 1; Object.assign(this, wipe === undefined ? {} : this.path(wipe));
     this.last[layer.scene] = this.clock; this.changedAt = this.clock; this.changedBeat = this.beatNow || 0;
     this.recent.push(layer.scene); if (this.recent.length > 12) this.recent.shift();
     this.next = null;
@@ -165,14 +185,14 @@ export class Director {
       if (e.type === 'state' && e.state === 'silence') this.note = 'Quiet: embers';
       if (e.type === 'key' && show.scheme === 'auto') this.repaint = this.repaint || ['split', 'near', 'triad'].includes(this.mood);
     }
-    if (this.pendingBreak && newBeat && this.cut(this.pendingBreak, { beats: 4, wipe: this.R.pick([0, 1, 4]), bpm })) this.pendingBreak = null;
+    if (this.pendingBreak && newBeat && this.cut(this.pendingBreak, { beats: this.span('break', sig.energy, show.speed), wipe: this.route('break') })) this.pendingBreak = null;
 
     // ---- requests from the remote ----
     if (this.request) {
       const q = this.request;
       if (!q.layer) q.layer = this.makeLayer(q.scene || (this.next && this.next.role === role ? this.next.layer.scene : this.choose(role, show)));
       const due = q.when === 'now' || sig.bpm === 0 || (q.when === 'beat' ? newBeat : newBar);
-      if (due && this.cut(q.layer, q.when === 'now' ? {} : { beats: 1, wipe: 2, bpm })) { this.request = null; this.shot = this.newShot(0.6); if (this.R() < 0.5) this.recolour(show, sig, key, false); }
+      if (due && this.cut(q.layer, q.when === 'now' ? {} : { beats: Math.min(4, this.span(st, sig.energy, show.speed)), wipe: this.route(st) })) { this.request = null; this.shot = this.newShot(0.6); if (this.R() < 0.5) this.recolour(show, sig, key, false); }
     }
     if (this.repaint) { this.repaint = false; this.recolour(show, sig, key, false); }
 
@@ -183,14 +203,14 @@ export class Director {
       if (stay > limit - 8 && (!this.next || this.next.role !== role) && STAY[st] < 999) this.plan(role, show);
       if (stay >= limit - 2 && (line % 4 === 0 || stay > limit + 32) && STAY[st] < 999) {
         if (!this.next) this.plan(role, show);
-        if (this.cut(this.next.layer, st === 'peak' || st === 'drop' ? { beats: 1, wipe: this.R.pick([2, 3, 2, 0]), bpm } : { beats: 4, wipe: this.R.pick([0, 1, 2, 4]), bpm })) {
+        if (this.cut(this.next.layer, { beats: this.span(st, sig.energy, show.speed), wipe: this.route(st) })) {
           this.shot = this.newShot(0.4 + 0.5 * I);
           if (this.R() < 0.6) this.recolour(show, sig, key, false);
         }
       } else if (st !== 'silence' && line % (st === 'peak' || st === 'drop' ? 2 : 4) === 0 && stay > 6) {
         // Same world, new angle. Small moves in the groove, hard re-deals at the peak.
         const bold = (st === 'peak' || st === 'drop') && this.R() < 0.55 * I;
-        if (bold) { const l = this.makeLayer(this.layer.scene); if (byId[l.scene].step) { l.key = this.layer.key; l.seed = this.layer.seed; } this.layer = l; this.shot = this.newShot(0.5 + 0.5 * I); this.cam = { ...this.shot }; } else {
+        if (bold) { const l = this.makeLayer(this.layer.scene); if (byId[l.scene].step) { l.key = this.layer.key; l.seed = this.layer.seed; } else { this.from = this.layer; this.mixBeats = 0.5; this.mixStart = sig.beat; this.mixT = 0; Object.assign(this, this.path(this.route(st))); } this.layer = l; this.shot = this.newShot(0.5 + 0.5 * I); } else {
           for (let k = 0; k < 3; k++) { const i = this.R.int(2, 11); this.layer.goal[i] = clamp(this.layer.goal[i] + (this.R() - 0.5) * 0.7, 0, 0.999); }
           if (this.R() < 0.5) this.shot = this.newShot(0.4 + 0.4 * I);
         }
@@ -201,7 +221,7 @@ export class Director {
     // ---- continuous motion ----
     const ease = 1 - Math.exp(-dt * 1.4);
     for (let i = 0; i < 16; i++) this.layer.genes[i] += (this.layer.goal[i] - this.layer.genes[i]) * ease;
-    if (this.mixT < 1) { this.mixT = Math.min(1, this.mixT + dt / this.mixDur); if (this.mixT >= 1) this.from = null; }
+    if (this.mixT < 1) { this.mixT = clamp((sig.beat - this.mixStart) / this.mixBeats); if (this.mixT >= 1 || sig.beat < this.mixStart - 1) { this.mixT = 1; this.from = null; } }
     this.palette = easePalette(this.palette, this.target, st === 'break' ? 1.1 : 2.2, dt);
     this.hue = damp(this.hue, 0.06 * Math.sin(this.clock * 0.05) + 0.05 * (sig.lead - 0.5) * sig.leadAmt, 1.5, dt);
     const s = this.shot, c = this.cam, rate = st === 'drop' ? 2.6 : st === 'break' ? 0.5 : 1.1, T = sig.tension;
@@ -237,7 +257,7 @@ export class Director {
     const trail = show.trails * (this.accent.trail ?? 0.6) * (st === 'break' ? 1 : 0.86);
 
     const look = {
-      layer: this.layer, from: this.from, mix: this.mixT, wipe: this.wipe, palette: this.palette, hueShift: this.hue,
+      layer: this.layer, from: this.from, mix: this.wipe === 0 || this.wipe >= 5 ? smoothstep(0, 1, this.mixT) : this.mixT, wipe: this.wipe, wipeDir: this.wipeDir, wipeAt: this.wipeAt, mixBeats: this.mixBeats, palette: this.palette, hueShift: this.hue,
       cam: { R, T: camT }, over: this.over,
       post: {
         trail: clamp(trail + 0.25 * T * show.trails, 0, 0.965), zoom: (0.0025 + 0.012 * T) * show.trails * 1.4, spin: this.accent.spin * show.trails * (1 + 2 * T),

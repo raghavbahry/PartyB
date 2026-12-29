@@ -1,8 +1,9 @@
-// Frame assembly. For every wall: scene -> trails and overlays -> bloom -> grade,
-// all in HDR and in that wall's own flat space, then one perspective-correct warp
-// onto the projector image. Nothing is stretched twice, so edges stay razor sharp.
+// Frame assembly. For every wall: scene -> trails and overlays, in HDR and in that
+// wall's own flat space. One perspective-correct warp puts them all into the projector
+// image, still in HDR. Glow is added there, across the whole room at once, so light
+// spills round corners from one wall to the next. Grading comes last.
 
-import { clamp, m3, v3 } from '../core/math.js';
+import { applyH, clamp, m3, quadHomography, v3 } from '../core/math.js';
 import { MAX_SURFACES, SHAPES, soloFrame, solveRoom } from '../map/geometry.js';
 import { GPU } from './gl.js';
 import { HEAD, MAIN } from './lib.glsl.js';
@@ -13,7 +14,8 @@ const BLOOM = 6;
 const COMBINE = `${HEAD}
 uniform sampler2D uA, uB2, uPrev;
 uniform vec2 uUseA, uUseB, uTexA;
-uniform float uMix, uWipe, uDecay, uZoom, uSpin, uSharp, uHasB;
+uniform float uMix, uWipe, uDecay, uZoom, uSpin, uSharp, uHasB, uOrder;
+uniform float uSweep0; uniform vec4 uFront; // where a transition starts (or its direction) and how far it has to go
 uniform vec4 uOver;   // contour, grid, room light, shockwave
 uniform vec2 uLampP;
 vec3 A(vec2 q){ return textureLod(uA, clamp(q, vec2(0.), vec2(1.)) * uUseA, 0.).rgb; }
@@ -27,15 +29,17 @@ void main(){
   setupView();
   vec3 c = sharp(vUV);
   if (uHasB > .5) {
-    vec3 b = textureLod(uB2, vUV * uUseB, 0.).rgb; float k = uMix, m;
-    float n = fbm(vec3(P * 2.2, uSeed * 40.));
-    if (uWipe < 1.) m = k;                                                             // dissolve
-    else if (uWipe < 2.) m = smoothstep(0., .12, k * 1.24 - n - .02);                   // ink spreads
-    else if (uWipe < 3.) m = smoothstep(0., .04, k * 2.7 - length(P));                  // iris on the kick
-    else if (uWipe < 4.) m = step(h21(vec2(floor(P.y * 9.), floor(P.x * 2.5))), k);     // blinds
-    else m = smoothstep(0., .25, k * 1.6 - (1. - sat(lum(b) * 1.4)) * .9);              // brightest first
+    // The change travels through the room itself, so it runs off one wall, across the
+    // floor and up the next without a jump at the seams.
+    vec3 b = textureLod(uB2, vUV * uUseB, 0.).rgb; float k = uMix, m, soft = .5 * (1. - k) * k + .015, n = fbm(WP * 2.3 + uSeed * 40.);
+    if (uWipe < 1.) m = k;                                                                       // dissolve
+    else if (uWipe < 2.) m = smoothstep(0., .14, k * 1.28 - n - .02);                            // spreads like ink through the walls
+    else if (uWipe < 3.) m = smoothstep(-soft, soft, k * uFront.w * 1.08 - length(WP - uFront.xyz)); // a sphere growing from the impact
+    else if (uWipe < 4.) m = smoothstep(-soft, soft, (k * 1.12 - .06) * uFront.w - uSweep0 - dot(WP, uFront.xyz) + (n - .5) * .12); // a front crossing the room
+    else if (uWipe < 5.) m = smoothstep(0., .22, k * 1.25 - uOrder - .03);                       // surface by surface, in step
+    else m = smoothstep(0., .25, k * 1.6 - (1. - sat(lum(b) * 1.4)) * .9);                       // brightest first
     float rim = m * (1. - m) * 4.;
-    c = mix(b, c, m) + mix(uPal[0], uPal[4], .5) * rim * (uWipe >= 1. && uWipe < 3. ? .7 : 0.);
+    c = mix(b, c, m) + mix(uPal[0], uPal[4], .5) * rim * (uWipe >= 1. && uWipe < 4. ? .55 : 0.);
   }
   // Overlays that belong to the architecture rather than to a scene.
   float d = edgeDist(), in_ = step(d, 0.);
@@ -86,14 +90,10 @@ void main(){ int c = gl_VertexID / 6, k = gl_VertexID % 6; ivec2 q = ivec2(c % N
     for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) s += uWarp[y * 4 + x] * bx[x] * by[y]; }
   gl_Position = vec4((s.x * 2. - 1.) * p.z, (1. - s.y * 2.) * p.z, 0., p.z); }`;
 const FINAL = `${HEAD}
-uniform sampler2D uImg, uGlow;
-uniform vec4 uGrade;  // exposure, saturation, contrast, bloom
+uniform sampler2D uImg;
 uniform vec4 uFx;     // aberration, glitch, ripple, grain
-uniform vec4 uMaster; // dimmer, flash, strobe, gamma
+uniform vec4 uJoin; // left, top, right, bottom: 1 where another surface continues
 uniform vec3 uTint; uniform float uGain, uFeather, uEdit, uMark; uniform float uGridOnly;
-vec3 tone(vec3 c){ // keeps neon saturated, then rolls to white the way a hot light does
-  float p = max(c.r, max(c.g, c.b)); if (p < 1e-5) return vec3(0); vec3 h = c / p; float t = 1. - exp(-p * 1.45);
-  return mix(h * t, vec3(t), smoothstep(1.1, 8., p) * .8); }
 vec3 patternGrid(){
   vec2 q = UV * uSize, g = abs(fract(q * 4.) - .5); vec2 w = fwidth(q * 4.); float l = max(smoothstep(.5 - w.x * 1.5, .5, g.x), smoothstep(.5 - w.y * 1.5, .5, g.y));
   vec2 c = (UV - .5) * uSize; float r = length(c), fw = fwidth(r), m = min(uSize.x, uSize.y) * .42; float ring = smoothstep(fw * 2., 0., abs(r - m)); float cross_ = max(smoothstep(fw * 1.8, 0., abs(c.x)), smoothstep(fw * 1.8, 0., abs(c.y))) * step(r, m);
@@ -102,20 +102,32 @@ vec3 patternGrid(){
   return o + step(abs(edgeDist() + .012), .012); }
 void main(){
   UV = vUV; vec2 q = vUV; P = uFO + uFU * UV.x + uFV * UV.y;
-  float d = edgeDist(); float aa = max(fwidth(d), 1e-5); float mask = smoothstep(0., max(aa * 1.2, uFeather * 2.), -d); if (mask <= 0.) discard;
-  if (uGridOnly > .5) { outColor = vec4(patternGrid() * mask, 1.); return; }
+  float d = edgeDist(); float aa = max(fwidth(d), 1e-5); float fe = max(aa * 1.2, uFeather * 2.), mask = smoothstep(0., fe, -d);
+  if (uJoin.x >= 0.) { vec4 e = vec4(UV.x * uSize.x, UV.y * uSize.y, (1. - UV.x) * uSize.x, (1. - UV.y) * uSize.y) + uJoin * 1e3; mask = smoothstep(0., fe, min(min(e.x, e.y), min(e.z, e.w))); }
+  if (mask <= 0.) discard;
+  if (uGridOnly > .5) { outColor = vec4(patternGrid() * mask, mask); return; }
   if (uFx.z > .001) { float r = length(P); vec2 dir = P / max(r, .05); float s = shock(r, 1.7, .11); vec2 off = dir * s * uFx.z * .05; q += vec2(dot(off, uFU) / dot(uFU, uFU), dot(off, uFV) / dot(uFV, uFV)); }
   if (uFx.y > .001) { float t = floor(uBeat * 8.); vec2 b = vec2(floor(q.x * 5.), floor(q.y * mix(10., 26., h11(t)))); float g = step(1. - uFx.y * .6, h21(b + t)); q.x += g * (h21(b + t + 7.) - .5) * .22 * uFx.y; }
   vec3 c; vec2 ab = (vUV - .5) * uFx.x * .014;
   c = vec3(textureLod(uImg, q + ab, 0.).r, textureLod(uImg, q, 0.).g, textureLod(uImg, q - ab, 0.).b);
-  vec3 glow = textureLod(uGlow, q, 0.).rgb; c += glow * uGrade.w;
-  c *= uGrade.x * uGain; float l = lum(c); c = max(mix(vec3(l), c, uGrade.y), 0.); c += uPal[4] * uMaster.y;
-  c = tone(c); c = mix(c, c * c * (3. - 2. * c), uGrade.z); c *= uTint * uMaster.x * uMaster.z;
-  if (uEdit > .001) c = mix(c, patternGrid(), uEdit);
-  c = pow(c, vec3(1. / uMaster.w));
+  c *= uGain * uTint; if (uEdit > .001) c = mix(c, patternGrid(), uEdit);
+  outColor = vec4(min(c, vec3(48.)) * mask, mask);
+}`;
+const GRADE = `${HEAD}
+uniform sampler2D uImg, uGlow;
+uniform vec4 uGrade;  // exposure, saturation, contrast, bloom
+uniform vec4 uMaster; // dimmer, flash, strobe, gamma
+uniform float uGrain, uRaw;
+vec3 tone(vec3 c){ // keeps neon saturated, then rolls to white the way a hot light does
+  float p = max(c.r, max(c.g, c.b)); if (p < 1e-5) return vec3(0); vec3 h = c / p; float t = 1. - exp(-p * 1.45);
+  return mix(h * t, vec3(t), smoothstep(1.1, 8., p) * .8); }
+void main(){
+  vec4 s = textureLod(uImg, vUV, 0.); if (s.a < .002) { outColor = vec4(0., 0., 0., 1.); return; } // never light anything that is not mapped
+  vec3 c = s.rgb / s.a; if (uRaw > .5) { outColor = vec4(c * s.a, 1.); return; }
+  c += textureLod(uGlow, vUV, 0.).rgb * uGrade.w; c *= uGrade.x; float l = lum(c); c = max(mix(vec3(l), c, uGrade.y), 0.); c += uPal[4] * uMaster.y;
+  c = tone(c); c = mix(c, c * c * (3. - 2. * c), uGrade.z); c = pow(c * uMaster.x * uMaster.z, vec3(1. / uMaster.w));
   float n = h31(vec3(gl_FragCoord.xy, fract(uTime * 7.) * 997.)) + h31(vec3(gl_FragCoord.yx, fract(uTime * 3.) * 991.)) - 1.;
-  c += n * (1. / 255. + uFx.w * .02 * l);
-  outColor = vec4(c * mask, 1.);
+  c += n * (1. / 255. + uGrain * .02 * l); outColor = vec4(c * s.a, 1.);
 }`;
 const SCAN = `#version 300 es
 precision highp float; precision highp int; in vec2 vUV; out vec4 o; uniform vec2 uN; uniform int uKind, uBit, uInv;
@@ -142,7 +154,9 @@ export class Engine {
     this.pCombine = g.program(COMBINE, undefined, 'combine');
     this.pDown = g.program(DOWN, undefined, 'bloom down');
     this.pUp = g.program(UP, undefined, 'bloom up');
-    this.pFinal = g.program(FINAL, WARP_VS, 'final');
+    this.pFinal = g.program(FINAL, WARP_VS, 'warp');
+    this.pGrade = g.program(GRADE, undefined, 'grade');
+    this.out = null;
     this.pScan = g.program(SCAN, undefined, 'scan');
     this.pMark = g.program(MARK, undefined, 'marker');
     // 3D value noise packed in one 2D fetch: G is R shifted by one z slice.
@@ -195,17 +209,29 @@ export class Engine {
       }
       return s;
     });
+    for (const v of this.views) v.inv = m3.inv(v.H);
     this.views.forEach((v, i) => {
       const sh = v.surface.points || SHAPES[v.surface.shape];
       v.poly = new Float32Array(28); v.polyN = v.surface.shape === 'ellipse' ? 0 : Math.min(14, sh.length);
       if (v.polyN) v.poly.set(sh.slice(0, 14).flat());
-      v.index = i;
+      v.index = i; v.join = this.joined(v);
     });
     const mx = Math.max(0.5, ...this.views.map((v) => Math.max(...[v.O, v3.add(v.O, v.U), v3.add(v3.add(v.O, v.U), v.V)].map((p) => Math.abs(p[0])))));
     this.wide = mx * 1.12;
-    this.roomCtx = { views: this.views, bounds: this.routing === 'world' ? this.room.bounds : null, eye: this.room.eye };
+    const world = this.routing === 'world';
+    this.roomCtx = { views: this.views, bounds: world ? this.room.bounds : null, eye: this.room.eye, floor: world ? this.room.floor : null };
+    // Walls stand on the floor, so they are painted over it wherever the two overlap.
+    this.paint = [...this.views].sort((a, b) => Number(a.kind === 'wall') - Number(b.kind === 'wall'));
     this.allocate();
     return this.room;
+  }
+
+  /** Edges where the light carries on onto a neighbour get no border, so no dark seam. */
+  joined(v) {
+    if (v.surface.shape !== 'quad' || v.surface.points || v.surface.warp) return [-1, 0, 0, 0];
+    const c = v.surface.corners, at = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    const lit = (p) => this.views.some((w) => { if (w.id === v.id || !w.inv) return false; const [x, y, z] = applyH(w.inv, p); return Number.isFinite(z) && x > -0.012 && x < 1.012 && y > -0.012 && y < 1.012; });
+    return [[3, 0], [0, 1], [1, 2], [2, 3]].map(([a, b]) => Number([0.05, 0.3, 0.5, 0.7, 0.95].every((t) => lit(at(c[a], c[b], t)))));
   }
 
   allocate() {
@@ -218,19 +244,41 @@ export class Engine {
       const old = this.surf.get(v.id);
       if (old && old.w === w && old.h === h) continue;
       this.release(old);
-      const s = { w, h, A: g.target(w, h, { depth: true }), B: null, fb: g.pingpong(w, h), bloom: [] };
-      let bw = w, bh = h;
-      for (let i = 0; i < BLOOM && Math.min(bw, bh) > 12; i++) { bw >>= 1; bh >>= 1; s.bloom.push(g.target(bw, bh)); }
+      const s = { w, h, A: g.target(w, h, { depth: true }), B: null, fb: g.pingpong(w, h) };
       this.surf.set(v.id, s);
     }
     for (const [id, s] of this.surf) if (!live.has(id)) { this.release(s); this.surf.delete(id); }
   }
-  release(s) { if (!s) return; [s.A, s.B, s.fb, ...s.bloom].forEach((t) => this.gpu.free(t)); }
+  release(s) { if (!s) return; [s.A, s.B, s.fb].forEach((t) => this.gpu.free(t)); }
+  /** The projector image in HDR, plus its glow pyramid. */
+  output() {
+    const g = this.gpu, w = this.canvas.width, h = this.canvas.height;
+    if (this.out && this.out.w === w && this.out.h === h) return this.out;
+    if (this.out) [this.out.img, ...this.out.bloom].forEach((t) => g.free(t));
+    const bloom = []; let bw = w, bh = h;
+    for (let i = 0; i < BLOOM && Math.min(bw, bh) > 12; i++) { bw >>= 1; bh >>= 1; bloom.push(g.target(bw, bh)); }
+    return (this.out = { w, h, img: g.target(w, h), bloom });
+  }
 
   resize(w, h) {
     if (this.canvas.width === w && this.canvas.height === h) return;
     this.canvas.width = w; this.canvas.height = h;
     if (this.roomArgs) this.setRoom(...this.roomArgs);
+  }
+
+  /**
+   * The room as the crowd sees it, instead of what the projector must send. Lets you
+   * judge a mapped room on a laptop with no projector plugged in.
+   */
+  crowdH(v) {
+    if (this.crowdFor !== this.room) {
+      const e = this.room.eye, b = this.room.bounds, mid = [(b.lo[0] + b.hi[0]) / 2, (b.lo[1] + b.hi[1]) / 2, (b.lo[2] + b.hi[2]) / 2], aspect = this.canvas.width / this.canvas.height;
+      const f = v3.norm(v3.sub(mid, e)), r = v3.norm(v3.cross(f, [0, 1, 0])), u = v3.cross(r, f);
+      const flat = (p) => { const d = v3.sub(p, e), z = Math.max(v3.dot(d, f), 0.05); return [v3.dot(d, r) / z, v3.dot(d, u) / z]; };
+      const all = this.views.flatMap((w) => w.corners.map(flat)), X = all.map((p) => p[0]), Y = all.map((p) => p[1]), x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.min(...Y), y1 = Math.max(...Y), k = Math.max((x1 - x0) / aspect, y1 - y0) * 1.05, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      this.crowd = Object.fromEntries(this.views.map((w) => [w.id, quadHomography(w.corners.map((c) => { const [x, y] = flat(c); return [(x - cx) / k / aspect + 0.5, 0.5 - (y - cy) / k]; }))])); this.crowdFor = this.room;
+    }
+    return this.crowd[v.id] || v.H;
   }
 
   // ---- frame -------------------------------------------------------------------------
@@ -267,11 +315,15 @@ export class Engine {
     return s;
   }
 
-  drawLayer(layer, slot, sig, common) {
+  /** Move a scene's simulation on without drawing it (used by tests to skip ahead). */
+  drawLayer(layer, slot, sig, common, dry = false) {
     const g = this.gpu, scene = byId[layer.scene], st = this.layerState(layer), p = this.program(scene);
+    // Once things stand on your real floor, the camera may not move: the room does not.
+    if (scene.still || (scene.grounded && this.roomCtx.floor)) common = { ...common, uCam: m3.toGL(m3.id()), uCamT: [0, 0, 0] };
     if (!p.ready()) return false;
     const ctx = { gpu: g, sig, g: layer.genes, seed: layer.seed, dt: sig.dt, store: st.store, room: this.roomCtx, wide: this.wide, q: this.q, library: this.library, head: HEAD, common };
     if (scene.step && st.stepped !== this.frame) { st.stepped = this.frame; scene.step(ctx); }
+    if (dry) return true;
     const extra = { ...(scene.uniforms?.(ctx) || {}), ...(scene.prepare?.(ctx) || {}) };
     const scale = scene.mesh || scene.particles ? Math.max(this.q, 0.75) : this.q;
     for (const v of this.views) {
@@ -308,32 +360,46 @@ export class Engine {
           g.bind(s.fb.write);
           this.pCombine.use({
             ...common, ...vu, uSeed: look.layer.seed, uA: s.A, uB2: hasB ? s.B : null, uPrev: s.fb.read, uUseA: s.useA || [1, 1], uUseB: s.useB || [1, 1],
-            uTexA: [s.w * (s.useA?.[0] || 1), s.h * (s.useA?.[1] || 1)], uHasB: hasB ? 1 : 0, uMix: look.mix, uWipe: look.wipe || 0, uDecay: Math.pow(post.trail, k), uZoom: post.zoom * k, uSpin: post.spin * k,
+            uTexA: [s.w * (s.useA?.[0] || 1), s.h * (s.useA?.[1] || 1)], uHasB: hasB ? 1 : 0, uMix: look.mix, uWipe: look.wipe || 0, ...this.front(look, v), uDecay: Math.pow(post.trail, k), uZoom: post.zoom * k, uSpin: post.spin * k,
             uSharp: (s.useA?.[0] || 1) < 0.98 ? 0.55 : 0, uOver: look.over, uLampP: lamp,
           });
           g.quad(); s.fb.swap();
-          let src = s.fb.read;
-          s.bloom.forEach((b, i) => { g.bind(b); this.pDown.use({ uS: src, uT: [1 / src.w, 1 / src.h], uFirst: i ? 0 : 1 }); g.quad(); src = b; });
-          g.blend('add');
-          for (let i = s.bloom.length - 1; i > 0; i--) { const a = s.bloom[i], b = s.bloom[i - 1]; g.bind(b); this.pUp.use({ uS: a, uT: [1 / a.w, 1 / a.h], uK: 0.86, uStreak: post.streak }); g.quad(); }
-          g.blend(null);
         }
       }
     }
-    g.bind(null, true);
-    gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
-    const post = look.post;
-    for (const v of this.views) {
+    const out = this.output(), post = look.post;
+    g.bind(out.img, true);
+    g.blend('alpha');
+    for (const v of this.paint) {
       const s = this.surf.get(v.id), sf = v.surface;
       this.pFinal.use({
-        ...common, ...this.viewUniforms(v), uSeed: 0.5, uH: m3.toGL(v.H), uHasWarp: sf.warp ? 1 : 0, uWarp: sf.warp ? sf.warp.flat() : new Float32Array(32),
-        uImg: s.fb.read, uGlow: s.bloom[0], uGrade: [post.exposure, post.saturation, post.contrast, post.bloom], uFx: [post.aberration, post.glitch, post.ripple, post.grain],
-        uMaster: [look.master, look.flash, look.strobe, look.gamma || 2.2], uTint: sf.tint, uGain: sf.gain, uFeather: sf.feather, uEdit: look.edit || 0, uGridOnly: test ? 1 : 0,
+        ...common, ...this.viewUniforms(v), uSeed: 0.5, uH: m3.toGL(look.crowd ? this.crowdH(v) : v.H), uHasWarp: sf.warp ? 1 : 0, uWarp: sf.warp ? sf.warp.flat() : new Float32Array(32),
+        uImg: s.fb.read, uFx: [post.aberration, post.glitch, post.ripple, post.grain],
+        uJoin: v.join, uTint: sf.tint, uGain: sf.gain, uFeather: sf.feather, uEdit: look.edit || 0, uGridOnly: test ? 1 : 0,
       });
       gl.drawArrays(gl.TRIANGLES, 0, 28 * 28 * 6);
     }
+    g.blend(null);
+    if (!test) {
+      let src = out.img;
+      out.bloom.forEach((b, i) => { g.bind(b); this.pDown.use({ uS: src, uT: [1 / src.w, 1 / src.h], uFirst: i ? 0 : 1 }); g.quad(); src = b; });
+      g.blend('add');
+      for (let i = out.bloom.length - 1; i > 0; i--) { const a = out.bloom[i], b = out.bloom[i - 1]; g.bind(b); this.pUp.use({ uS: a, uT: [1 / a.w, 1 / a.h], uK: 0.86, uStreak: post.streak }); g.quad(); }
+      g.blend(null);
+    }
+    g.bind(null);
+    this.pGrade.use({ ...common, uSeed: 0.5, uImg: out.img, uGlow: out.bloom[0], uGrade: [post.exposure, post.saturation, post.contrast, post.bloom], uMaster: [look.master, look.flash, look.strobe, look.gamma || 2.2], uGrain: post.grain, uRaw: test ? 1 : 0 });
+    g.quad();
     if (look.mark) { g.blend('alpha'); this.pMark.use({ uAt: look.mark, uPx: [this.canvas.width, this.canvas.height], uT: sig.time }); g.quad(); g.blend(null); }
     if (this.frame % 60 === 0) for (const [k, s] of this.stores) if (this.frame - s.seen > 90) { byId[s.scene].dispose?.({ gpu: g, store: s.store }); this.stores.delete(k); }
+  }
+
+  /** Turn the director's idea of a transition into this room's geometry. */
+  front(look, v) {
+    const pts = this.views.flatMap((w) => w.corners.map((c, i) => (this.routing === 'world' ? c : v3.add(w.O, v3.add(v3.mul(w.U, i === 1 || i === 2 ? 1 : 0), v3.mul(w.V, i > 1 ? 1 : 0)))))), dir = look.wipeDir || [1, 0, 0], n = this.views.length;
+    if (look.wipe === 3) { const d = pts.map((p) => v3.dot(p, dir)), lo = Math.min(...d), hi = Math.max(...d); return { uFront: [...dir, hi - lo], uSweep0: -lo, uOrder: 0 }; }
+    const c = look.wipeAt || [0, 0, 0], order = dir[0] >= 0 ? v.index : n - 1 - v.index;
+    return { uFront: [...c, Math.max(...pts.map((p) => v3.len(v3.sub(p, c)))) + 0.1], uSweep0: 0, uOrder: n > 1 ? order / n : 0 };
   }
 
   renderScan({ step, plan }) {

@@ -3,18 +3,19 @@ import { medusa, visage } from './creatures.js';
 import { cathedral, kinetic, tunnel } from './architecture.js';
 import { ferro, fractal, singularity, storm } from './matter.js';
 import { hyperbolic, lasers, optic, ridges, signal } from './lines.js';
+import { ricochet } from './ricochet.js';
 import { collapse, coral, fluid, swarm } from './sims.js';
 
 /** Every world in the show, in the order the remote lists them. */
 export const SCENES = [
   colossus, dancers, visage, hunt, leviathan, medusa,
-  collapse, kinetic, cathedral, tunnel,
+  ricochet, collapse, kinetic, cathedral, tunnel,
   swarm, fluid, ferro, coral, storm, singularity, fractal,
   lasers, optic, signal, ridges, hyperbolic,
 ];
 export const GROUPS = [
   { name: 'Figures', ids: ['colossus', 'dancers', 'visage', 'hunt', 'leviathan', 'medusa'] },
-  { name: 'Architecture', ids: ['collapse', 'kinetic', 'cathedral', 'tunnel'] },
+  { name: 'Architecture', ids: ['ricochet', 'collapse', 'kinetic', 'cathedral', 'tunnel'] },
   { name: 'Matter', ids: ['swarm', 'fluid', 'ferro', 'coral', 'storm', 'singularity', 'fractal'] },
   { name: 'Light', ids: ['lasers', 'optic', 'signal', 'ridges', 'hyperbolic'] },
 ];
@@ -28,6 +29,7 @@ export const KNOBS = {
   hunt: [[2, 'Animal'], [0, 'Material'], [1, 'Backdrop'], [3, 'Pack size']],
   leviathan: [[0, 'Material'], [1, 'Backdrop'], [2, 'Girth'], [3, 'Coils']],
   medusa: [[1, 'How many'], [2, 'Tint']],
+  ricochet: [[0, 'Material'], [1, 'Balls or cubes'], [2, 'How many'], [6, 'Tiles']],
   collapse: [[0, 'Material'], [1, 'Shard size']],
   kinetic: [[1, 'Motion'], [2, 'Material'], [0, 'Block size'], [4, 'Lamp height']],
   cathedral: [[2, 'Gothic or brutal'], [3, 'Arch'], [4, 'Twist']],

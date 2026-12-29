@@ -5,7 +5,7 @@ import { scanPlan, solveScan } from '../map/scan.js';
 const el = (t, p = {}, ...k) => { const e = Object.assign(document.createElement(t), p); e.append(...k); return e; };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function openScan({ host, step, stop, use, done, toast, out }) {
+export async function openScan({ host, step, stop, use, done, toast, out, room }) {
   let stream, cancelled = false, busy = false;
   const finish = () => { cancelled = true; stop(); stream?.getTracks().forEach((t) => t.stop()); host.hidden = true; host.replaceChildren(); done?.(); };
   const text = el('p', { className: 'lead', textContent: 'Prop the phone where the crowd will stand, so it sees every lit wall. It must not move.' });
@@ -45,13 +45,14 @@ export async function openScan({ host, step, stop, use, done, toast, out }) {
       frames[0] = grab(); frames[1] = dark;
       for (let i = 2; i < plan.steps.length; i++) { if (cancelled) return; await step(i); await wait(settle); frames[i] = grab(); bar.value = i / plan.steps.length; }
       stop(); text.textContent = 'Working out the room'; await wait(30);
-      const r = solveScan(plan, frames, c.width, c.height);
+      const r = solveScan(plan, frames, c.width, c.height, { room });
       if (!r.ok) throw Object.assign(new Error(r.reason), { friendly: r.reason === 'dark' ? 'The camera could not see the projection clearly. Dim the lights, or move the phone so the lit walls fill its view.' : 'No flat walls stood out. Move back a little and try again.' });
       const im = g.createImageData(c.width, c.height); frames[0].forEach((v, i) => { im.data.set([v, v, v, 255], i * 4); }); g.putImageData(im, 0, 0);
       const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', `0 0 ${c.width} ${c.height}`);
       for (const f of r.surfaces) { const p = document.createElementNS(NS, 'polygon'); p.setAttribute('points', f.cam.map((q) => q.join()).join(' ')); p.setAttribute('fill', 'rgb(255 255 255 / .18)'); p.setAttribute('stroke', '#fff'); p.setAttribute('stroke-width', 3); s.append(p); }
       view.replaceChildren(c, s); bar.hidden = true;
-      text.textContent = r.surfaces.length > 1 ? `Found ${r.surfaces.length} walls` : 'Found one wall'; fine.textContent = 'You can still drag any corner afterwards.';
+      const nw = r.surfaces.filter((f) => f.kind === 'wall').length, lv = r.surfaces.filter((f) => f.kind !== 'wall').map((f) => `the ${f.kind}`);
+      text.textContent = `Found ${nw > 1 ? `${nw} walls` : 'one wall'}${lv.length ? ` and ${lv.join(' and ')}` : ''}`; fine.textContent = 'You can still drag any corner afterwards.';
       go.disabled = false; go.textContent = 'Use this'; go.onclick = () => { use(r.surfaces); finish(); }; back.textContent = 'Discard';
     } catch (e) {
       stop(); if (cancelled) return; bar.hidden = true; bar.value = 0; busy = false; go.disabled = false; go.textContent = 'Try again';

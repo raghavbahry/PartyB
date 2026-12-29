@@ -3,11 +3,12 @@
 
 import { RemoteLink, validCode } from './core/link.js';
 import { clamp } from './core/math.js';
-import { MAX_SURFACES, SHAPES, makeSurface, snapCorner } from './map/geometry.js';
+import { MAX_SURFACES, SHAPES, levelFromWalls, makeSurface, snapCorner } from './map/geometry.js';
 import { SCENES, GROUPS, KNOBS, byId } from './scenes/index.js';
 import { SCHEMES, makePalette, toCss } from './show/palette.js';
 import { defaults, patch, sanitise } from './show/state.js';
 import { qrSvg } from './ui/qr.js';
+import { roomView } from './ui/room-view.js';
 import { openScan } from './ui/scan-ui.js';
 
 const $ = (id) => document.getElementById(id);
@@ -142,6 +143,8 @@ function renderShape() {
 }
 const syncShape = () => shapeSliders.forEach((x) => x.sync());
 
+const room3d = roomView($('room'));
+
 // ---- walls ----------------------------------------------------------------------------------------
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, props = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const k in props) e.setAttribute(k, props[k]); e.append(...kids); return e; };
@@ -158,7 +161,7 @@ const editor = {
   },
   frame() { if (this.img && frameSrc) this.img.setAttribute('href', frameSrc); },
   draw() {
-    if (!this.layer) return; const cur = this.surface(); this.sel = cur?.id; const px = (c) => [c[0] * this.W, c[1] * this.H];
+    if (!this.layer) return; room3d.update(show.surfaces, roomOptions(), this.sel, show.routing); const cur = this.surface(); this.sel = cur?.id; const px = (c) => [c[0] * this.W, c[1] * this.H];
     this.layer.replaceChildren(...show.surfaces.flatMap((s) => {
       const on = s.id === this.sel, out = [svg('polygon', { points: s.corners.map((c) => px(c).join()).join(' '), fill: on ? 'rgb(255 255 255 / .05)' : 'none', stroke: on ? '#fff' : 'rgb(255 255 255 / .5)', 'stroke-width': on ? 5 : 3, 'stroke-dasharray': s.on ? 'none' : '14 12' })];
       if (on) s.corners.forEach((c, i) => { const [x, y] = px(c); out.push(svg('circle', { cx: x, cy: y, r: i === this.corner ? 34 : 24, fill: i === this.corner ? '#fff' : '#000', stroke: '#fff', 'stroke-width': 6 })); });
@@ -197,6 +200,7 @@ function renderWall() {
   $('wall-row').replaceChildren(
     h('button', { className: 'btn small primary', type: 'button', onclick: startScan }, 'Scan the room'),
     h('button', { className: 'btn small', type: 'button', disabled: show.surfaces.length >= MAX_SURFACES, onclick: () => { const n = show.surfaces.length, o = 0.08 + 0.05 * n; const w = makeSurface([[o + 0.2, o + 0.15], [o + 0.5, o + 0.15], [o + 0.5, o + 0.6], [o + 0.2, o + 0.6]], { name: `Wall ${n + 1}` }); editor.sel = w.id; set('surfaces', [...show.surfaces, w]); renderWall(); } }, 'Add a wall'),
+    ...['floor', 'ceiling'].filter((k) => !room3d.room?.frames.some((q) => q.kind === k)).map((k) => h('button', { className: 'btn small', type: 'button', disabled: show.surfaces.length >= MAX_SURFACES, onclick: () => addLevel(k) }, k === 'floor' ? 'Add the floor' : 'Add the ceiling')),
     h('button', { className: 'btn small', type: 'button', 'aria-pressed': String(editor.grid), onclick: () => { editor.grid = !editor.grid; edit(true); renderWall(); } }, editor.grid ? 'Show the picture' : 'Test grid'));
   if (!s) return;
   const upd = (o) => { set('surfaces', show.surfaces.map((q) => (q.id === s.id ? { ...q, ...o } : q))); };
@@ -205,11 +209,14 @@ function renderWall() {
   const shapes = h('div', { className: 'seg', role: 'radiogroup', 'aria-label': 'Shape' }), route = h('div', { className: 'seg', role: 'radiogroup', 'aria-label': 'How walls share the picture' });
   choice(shapes, Object.keys(SHAPES).map((k) => [k, { quad: 'Rectangle', triangle: 'Triangle', hexagon: 'Hexagon', diamond: 'Diamond', arch: 'Arch', ellipse: 'Circle' }[k]]), s.shape, (k) => { upd({ shape: k, points: null }); renderWall(); });
   choice(route, [['world', 'One world'], ['mirror', 'Mirrored'], ['solo', 'Each its own']], show.routing, (k) => { set('routing', k); renderWall(); });
+  const kinds = h('div', { className: 'seg', role: 'radiogroup', 'aria-label': 'What it is' });
+  choice(kinds, [['auto', 'Work it out'], ['wall', 'Wall'], ['floor', 'Floor or table'], ['ceiling', 'Ceiling']], s.kind, (k) => { upd({ kind: k }); renderWall(); });
   const curved = !!s.warp;
   $('wall-panel').replaceChildren(
     h('div', { className: 'nudge' }, nudge('Left', -1, 0), nudge('Up', 0, -1), nudge('Down', 0, 1), nudge('Right', 1, 0)),
     h('p', { className: 'fine' }, editor.corner >= 0 ? 'Nudging one corner, one pixel at a time.' : 'Tap a corner to fine-tune it, or nudge the whole wall.'),
-    h('h2', {}, show.surfaces.length > 1 ? s.name : 'Shape'), shapes,
+    h('h2', {}, `${s.name} is a`), kinds, h('p', { className: 'fine' }, 'Things fall toward floors and tables, bounce off walls at their real angle, and jump between them.'),
+    h('h2', {}, 'Shape'), shapes,
     h('div', { className: 'group' },
       slider({ label: 'Brightness on this wall', min: 0.1, max: 3, get: () => cur()?.gain, set: (v) => upd({ gain: v }) }),
       slider({ label: 'Soft edge', min: 0, max: 0.2, step: 0.002, show: (v) => (v < 0.003 ? 'Off' : `${Math.round(v * 500)}%`), get: () => cur()?.feather, set: (v) => upd({ feather: v }) }),
@@ -227,12 +234,21 @@ function bend(upd, s, axis, v) {
   const mid = (i) => i === 1 || i === 2;
   upd({ warp: Math.abs(bx) + Math.abs(by) < 0.002 ? null : Array.from({ length: 16 }, (_, k) => { const x = k % 4, y = k >> 2; return [mid(y) ? by : 0, mid(x) ? bx : 0]; }) });
 }
+/** The floor is worked out from the walls, so it arrives in the right perspective. */
+function addLevel(kind) {
+  const got = levelFromWalls(show.surfaces, roomOptions(), kind), name = kind === 'floor' ? 'Floor' : 'Ceiling';
+  const y = kind === 'floor' ? [0.8, 0.98] : [0.02, 0.2];
+  const w = makeSurface(got ? got.corners : [[0.25, y[0]], [0.75, y[0]], [0.92, y[1]], [0.08, y[1]]], { name, kind });
+  editor.sel = w.id; editor.corner = -1; set('surfaces', [...show.surfaces, w]); renderWall();
+  toast(got ? `${name} placed from your walls. Drag its front corners to fit the light.` : `Your picture may not reach the ${kind}. Tilt the projector, or drag the corners onto it.`, 6000);
+}
+const roomOptions = () => ({ ...show.output, aspect: editor.aspect() });
 function startScan() {
   edit(false);
   openScan({
     host: $('scan'), toast, step: (i) => new Promise((ok, no) => { const t = setTimeout(() => no(new Error('timeout')), 4000); scanReply = (j) => { if (j === i) { clearTimeout(t); ok(); } }; link.send({ t: 'scan', step: i }); }),
-    stop: () => link.send({ t: 'scan', step: -1 }), out: info.out || [1920, 1080],
-    use: (found) => { set('surfaces', found.map((f, i) => makeSurface(f.corners, { name: `Wall ${i + 1}` }))); editor.sel = null; editor.corner = -1; renderWall(); toast(found.length > 1 ? `${found.length} walls mapped and joined` : 'Wall mapped'); },
+    stop: () => link.send({ t: 'scan', step: -1 }), out: info.out || [1920, 1080], room: roomOptions(),
+    use: (found) => { set('surfaces', found.map((f, i) => makeSurface(f.corners, { name: f.kind === 'wall' ? `Wall ${i + 1}` : f.kind === 'floor' ? 'Floor' : 'Ceiling', kind: f.kind }))); editor.sel = null; editor.corner = -1; renderWall(); toast(found.length > 1 ? `${found.length} surfaces mapped and joined` : 'Wall mapped'); },
     done: () => { if (tab === 'walls') edit(true); },
   });
 }

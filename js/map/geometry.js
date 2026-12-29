@@ -6,6 +6,9 @@
 // depth of that corner, which fixes their relative size. The result is a set of
 // planes in one shared world, so scenes can render through all of them at once.
 //
+// Surfaces also have roles. A floor sets which way is down, walls stand on it, and
+// both become solid: see physics.js for what bounces off them.
+//
 // Conventions
 //   corners : TL, TR, BR, BL in projector image space, 0..1, y down
 //   camera  : projector at the origin, +x right, +y down, +z out of the lens
@@ -42,6 +45,7 @@ export function makeSurface(corners, extra = {}) {
     name: extra.name || `Surface ${counter}`,
     on: true,
     corners: corners.map((c) => [...c]),
+    kind: 'auto', // auto | wall | floor | ceiling
     shape: 'quad',
     points: null, // custom polygon in 0..1 surface space
     feather: 0.004,
@@ -101,6 +105,35 @@ const cornerPoints = (p) => [
   v3.add(p.t, p.V),
 ];
 
+export const KINDS = ['auto', 'wall', 'floor', 'ceiling'];
+
+/**
+ * Points where two surfaces physically touch, as [uv on i, uv on j]. Shared corners,
+ * corners resting on an edge, and walls whose feet stand anywhere on a floor.
+ */
+function contacts(i, j, list, kinds, inverse) {
+  const uv = [[0, 0], [1, 0], [1, 1], [0, 1]], out = [];
+  for (let a = 0; a < 4; a++)
+    for (let b = 0; b < 4; b++) {
+      const p = list[i].corners[a], q = list[j].corners[b];
+      if (Math.hypot(p[0] - q[0], p[1] - q[1]) < SNAP) out.push([uv[a], uv[b]]);
+    }
+  if (out.length >= 2) return out;
+  const rests = (from, on, flip) => {
+    for (let a = 0; a < 4; a++) {
+      const r = applyH(inverse[on], list[from].corners[a]);
+      if (!(r[2] > 0) && !(r[2] < 0)) continue;
+      const [u, v] = r;
+      if (u < -0.02 || u > 1.02 || v < -0.02 || v > 1.02) continue;
+      const edge = Math.min(Math.abs(u), Math.abs(u - 1), Math.abs(v), Math.abs(v - 1)) < 0.014;
+      const stands = kinds[from] === 'wall' && ((kinds[on] === 'floor' && a >= 2) || (kinds[on] === 'ceiling' && a < 2));
+      if ((edge || stands) && !out.some((o) => Math.hypot(o[flip ? 1 : 0][0] - uv[a][0], o[flip ? 1 : 0][1] - uv[a][1]) < 0.01)) out.push(flip ? [[u, v], uv[a]] : [uv[a], [u, v]]);
+    }
+  };
+  rests(i, j, false); rests(j, i, true);
+  return out;
+}
+
 /**
  * Full solve. Returns per-surface frames in stage space plus the audience eye.
  * Never throws and never returns NaN: a hopeless quad is treated as a flat wall.
@@ -109,26 +142,35 @@ export function solveRoom(allSurfaces, opts = {}) {
   const aspect = opts.aspect || 16 / 9;
   const shift = opts.lensShift || 0;
   const list = allSurfaces.filter((s) => s.on && isConvexQuad(s.corners));
-  if (!list.length) return { frames: [], eye: [0, 0, 3.4], focal: 1, confidence: 0, links: 0 };
+  if (!list.length) return { frames: [], eye: [0, 0, 3.4], focal: 1, confidence: 0, links: 0, floor: null, joints: [] };
 
   const { f, confidence } = estimateFocal(list, aspect, opts.throwRatio || 1.2, shift);
   const poses = list.map((s) => poseOf(s, f, aspect, shift));
+  const flip = (p) => [p[0], -p[1], -p[2]]; // to y up, z toward the audience
+  const area = list.map((s) => Math.abs(polygonArea(s.corners)));
 
-  // Resolve relative scale by walking shared corners from the largest surface.
+  // Which way each surface faces does not depend on its size, so roles come first.
+  const normals = poses.map((p) => v3.norm(v3.cross(flip(p.V), flip(p.U))));
+  const downs = poses.map((p) => v3.norm(flip(p.V)));
+  let up = [0, 1, 0], kinds;
+  for (let pass = 0; pass < 3; pass++) {
+    const limit = list.length === 1 ? 0.8 : 0.64;
+    kinds = list.map((s, i) => { if (s.kind && s.kind !== 'auto') return s.kind; const d = v3.dot(normals[i], up); return d > limit ? 'floor' : d < -limit ? 'ceiling' : 'wall'; });
+    let sum = [0, 0, 0];
+    if (kinds.includes('floor')) kinds.forEach((k, i) => { if (k === 'floor') sum = v3.mad(sum, normals[i], area[i]); });
+    else kinds.forEach((k, i) => { sum = k === 'ceiling' ? v3.mad(sum, normals[i], -area[i]) : v3.mad(sum, downs[i], -area[i]); });
+    if (v3.len(sum) > 1e-4 && sum.every(Number.isFinite)) up = v3.norm(sum);
+  }
+  if (up[1] < 0.2) up = [0, 1, 0];
+
+  // Resolve relative scale by walking from surface to surface across their contacts.
+  const inverse = list.map((s) => m3.inv(quadHomography(s.corners)));
   const scale = new Array(list.length).fill(0);
-  const order = list.map((s, i) => [Math.abs(polygonArea(s.corners)), i]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+  const order = list.map((s, i) => [area[i], i]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
   const parent = new Array(list.length).fill(-1);
   let links = 0;
   const measured = (i) => (list[i].widthCm > 0 ? list[i].widthCm / v3.len(poses[i].U) : 0);
-  const shared = (i, j) => {
-    const out = [];
-    for (let a = 0; a < 4; a++)
-      for (let b = 0; b < 4; b++) {
-        const p = list[i].corners[a], q = list[j].corners[b];
-        if (Math.hypot(p[0] - q[0], p[1] - q[1]) < SNAP) out.push([a, b]);
-      }
-    return out;
-  };
+  const depthAt = (i, uv) => poses[i].t[2] + poses[i].U[2] * uv[0] + poses[i].V[2] * uv[1];
   const meanDepth = (i) => cornerPoints(poses[i]).reduce((s, p) => s + p[2], 0) / 4;
   for (const root of order) {
     if (scale[root]) continue;
@@ -141,12 +183,12 @@ export function solveRoom(allSurfaces, opts = {}) {
       const i = queue.shift();
       for (const j of order) {
         if (scale[j]) continue;
-        const pairs = shared(i, j);
+        const pairs = contacts(i, j, list, kinds, inverse);
         if (!pairs.length) continue;
-        const pi = cornerPoints(poses[i]), pj = cornerPoints(poses[j]);
-        let r = 0;
-        for (const [a, b] of pairs) r += pi[a][2] / pj[b][2];
-        scale[j] = (scale[i] * r) / pairs.length;
+        let r = 0, n = 0;
+        for (const [a, b] of pairs) { const q = depthAt(i, a) / depthAt(j, b); if (q > 0 && Number.isFinite(q)) { r += Math.log(q); n++; } }
+        if (!n) continue;
+        scale[j] = scale[i] * Math.exp(r / n);
         parent[j] = i;
         links++;
         queue.push(j);
@@ -154,60 +196,61 @@ export function solveRoom(allSurfaces, opts = {}) {
     }
   }
 
-  // Camera space, y up and z toward the audience.
-  const flip = (p) => [p[0], -p[1], -p[2]];
-  const cam = poses.map((p, i) => ({
-    O: flip(v3.mul(p.t, scale[i])),
-    U: flip(v3.mul(p.U, scale[i])),
-    V: flip(v3.mul(p.V, scale[i])),
-  }));
+  const cam = poses.map((p, i) => ({ O: flip(v3.mul(p.t, scale[i])), U: flip(v3.mul(p.U, scale[i])), V: flip(v3.mul(p.V, scale[i])) }));
 
-  // Stage orientation: face the area-weighted average normal, keep gravity plausible.
-  let normal = [0, 0, 0], centre = [0, 0, 0], area = 0, up = [0, 0, 0];
-  for (const c of cam) {
-    const n = v3.cross(c.V, c.U); // V points down, so V x U faces the audience
-    const a = v3.len(n);
-    const nn = n[2] < 0 ? v3.mul(n, -1) : n;
-    normal = v3.add(normal, nn);
+  // Stage orientation: gravity from the floor if there is one, front from the walls.
+  const walls = kinds.map((k, i) => (k === 'wall' ? i : -1)).filter((i) => i >= 0);
+  const refs = walls.length ? walls : cam.map((_, i) => i);
+  let front = [0, 0, 0], centre = [0, 0, 0], total = 0;
+  for (const i of refs) {
+    const c = cam[i], a = v3.len(v3.cross(c.V, c.U));
+    front = v3.mad(front, walls.length ? normals[i] : kinds[i] === 'floor' ? downs[i] : v3.mul(downs[i], -1), a);
     centre = v3.mad(centre, v3.mad(v3.mad(c.O, c.U, 0.5), c.V, 0.5), a);
-    up = v3.mad(up, c.V, -a / (v3.len(c.V) || 1));
-    area += a;
+    total += a;
   }
-  centre = v3.mul(centre, 1 / area);
-  let z = v3.norm(normal);
-  if (z[2] < 0.15) z = [0, 0, 1];
-  let y = v3.sub(up, v3.mul(z, v3.dot(up, z)));
-  if (v3.len(y) < 1e-3) y = [0, 1, 0];
-  y = v3.norm(y);
+  centre = v3.mul(centre, 1 / total);
+  const y = v3.norm(up);
+  const level = (v) => v3.sub(v, v3.mul(y, v3.dot(v, y)));
+  let z = level(front);
+  if (v3.len(z) < 1e-4 || v3.norm(z)[2] < 0.15) z = level([0, 0, 1]);
+  z = v3.norm(z);
   const x = v3.norm(v3.cross(y, z));
-  y = v3.cross(z, x);
-  const toStage = (p) => {
-    const d = v3.sub(p, centre);
-    return [v3.dot(d, x), v3.dot(d, y), v3.dot(d, z)];
+  const toStage = (p) => { const d = v3.sub(p, centre); return [v3.dot(d, x), v3.dot(d, y), v3.dot(d, z)]; };
+
+  const raw = cam.map((c) => [c.O, v3.add(c.O, c.U), v3.add(v3.add(c.O, c.U), c.V), v3.add(c.O, c.V)].map(toStage));
+  const box = (idx) => { const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (const i of idx) for (const p of raw[i]) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); } return { lo, hi }; };
+  const rb = box(refs);
+  // Walls set the scale: two units tall. A floor on its own is measured across.
+  const S = walls.length ? 2 / Math.max(rb.hi[1] - rb.lo[1], (rb.hi[0] - rb.lo[0]) / 3.2, 1e-6) : 2.4 / Math.max(rb.hi[2] - rb.lo[2], (rb.hi[0] - rb.lo[0]) / 1.8, 1e-6);
+  const midY = (rb.lo[1] + rb.hi[1]) / 2;
+  const off = [(rb.lo[0] + rb.hi[0]) / 2, walls.length ? midY : kinds.includes('floor') ? midY + 1 / S : midY - 1 / S, 0];
+  const place = (p) => v3.mul(v3.sub(p, off), S);
+  /** Where a point in the room lands in the projector's image, 0..1, or null behind the lens. */
+  const project = (p) => {
+    const q = v3.add(v3.mul(p, 1 / S), off);
+    const c = flip(v3.add(centre, v3.add(v3.add(v3.mul(x, q[0]), v3.mul(y, q[1])), v3.mul(z, q[2]))));
+    return c[2] > 1e-4 ? [(f * c[0]) / c[2] / aspect + 0.5, (f * c[1]) / c[2] + 0.5 + shift] : null;
   };
 
-  let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
-  const raw = cam.map((c) => {
-    const O = toStage(c.O);
-    const pts = [O, toStage(v3.add(c.O, c.U)), toStage(v3.add(v3.add(c.O, c.U), c.V)), toStage(v3.add(c.O, c.V))];
-    for (const p of pts) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
-    return pts;
-  });
-  const S = 2 / Math.max(hi[1] - lo[1], (hi[0] - lo[0]) / 3.2, 1e-6);
-  const off = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, 0];
-  const place = (p) => v3.mul(v3.sub(p, off), S);
-
+  const all = box(cam.map((_, i) => i)), lo = place(all.lo), hi = place(all.hi);
   const lens = place(toStage([0, 0, 0]));
-  const dist = clamp(v3.len(lens), 1.8, 9);
+  const floors = kinds.map((k, i) => (k === 'floor' ? i : -1)).filter((i) => i >= 0);
+  let floor = null;
+  for (const i of floors) {
+    const pts = raw[i].map(place), fy = pts.reduce((s, p) => s + p[1], 0) / 4;
+    if (!floor || fy < floor.y) floor = { y: fy, x0: Math.min(...pts.map((p) => p[0])), x1: Math.max(...pts.map((p) => p[0])), z0: Math.min(...pts.map((p) => p[2])), z1: Math.max(...pts.map((p) => p[2])) };
+  }
+  const dist = clamp(Math.max(v3.len(lens), floor ? hi[2] + 1.2 : 0), 1.8, 9);
   const sweet = opts.sweet || [0, 0, 1];
-  let eye = opts.viewer === 'projector' && lens[2] > 0.8 ? lens : [sweet[0] * 2, sweet[1] * 1.2, dist * (sweet[2] || 1)];
+  let eye = opts.viewer === 'projector' && lens[2] > 0.8 ? lens : [sweet[0] * 2, sweet[1] * 1.2 + (floor && !walls.length ? 0.4 : 0), dist * (sweet[2] || 1)];
+  if (floor) eye = [eye[0], Math.max(eye[1], floor.y + 0.45), Math.max(eye[2], hi[2] + 0.5)];
   if (!eye.every(Number.isFinite)) eye = [0, 0, 3.4];
 
   const frames = list.map((s, i) => {
     const p = raw[i].map(place);
     const U = v3.sub(p[1], p[0]), V = v3.sub(p[3], p[0]);
     return {
-      id: s.id, surface: s,
+      id: s.id, surface: s, kind: kinds[i],
       O: p[0], U, V, N: v3.norm(v3.cross(V, U)),
       size: [v3.len(U), v3.len(V)],
       corners: p, parent: parent[i],
@@ -215,10 +258,48 @@ export function solveRoom(allSurfaces, opts = {}) {
       px: projectedSize(s.corners, aspect),
     };
   });
-  unfold(frames, eye);
-  const ok = frames.every((fr) => [...fr.O, ...fr.U, ...fr.V].every(Number.isFinite));
-  if (!ok) return solveRoom([makeSurface([[0, 0], [1, 0], [1, 1], [0, 1]])], opts);
-  return { frames, eye, focal: f, throwRatio: f / aspect, confidence, links, lens, bounds: { lo: place(lo), hi: place(hi) } };
+  const touching = (i, j) => contacts(i, j, list, kinds, inverse);
+  unfold(frames, eye, touching);
+  const ok = frames.every((fr) => [...fr.O, ...fr.U, ...fr.V, ...fr.N].every(Number.isFinite));
+  if (!ok) return solveRoom([makeSurface([[0, 0], [1, 0], [1, 1], [0, 1]], { kind: 'wall' })], opts);
+  return { frames, eye, focal: f, throwRatio: f / aspect, confidence, links, lens, bounds: { lo, hi }, floor, project, joints: joints(frames, touching) };
+}
+
+/** Angle inside the room at every place where two surfaces meet. 180 is flat. */
+function joints(frames, touching) {
+  const out = [];
+  for (let i = 0; i < frames.length; i++) for (let j = i + 1; j < frames.length; j++) {
+    if (!touching(i, j).length) continue;
+    const a = frames[i], b = frames[j];
+    const mid = (f) => v3.mad(v3.mad(f.O, f.U, 0.5), f.V, 0.5);
+    const bend = (Math.acos(clamp(v3.dot(a.N, b.N), -1, 1)) * 180) / Math.PI;
+    out.push({ a: a.id, b: b.id, i, j, angle: v3.dot(v3.sub(mid(b), mid(a)), a.N) > 0 ? 180 - bend : 180 + bend });
+  }
+  return out;
+}
+
+/**
+ * Work out where the floor (or ceiling) must appear in the picture, given walls that
+ * are already mapped. A real rectangle on the ground, in correct perspective.
+ */
+export function levelFromWalls(surfaces, opts = {}, kind = 'floor', { depth = 1.7, fits = () => true } = {}) {
+  const walls = surfaces.filter((s) => s.on && s.kind !== 'floor' && s.kind !== 'ceiling');
+  const room = solveRoom(walls, opts), fr = room.frames.filter((f) => f.kind === 'wall');
+  if (!fr.length) return null;
+  const [l, r] = kind === 'floor' ? [3, 2] : [0, 1];
+  const pts = fr.flatMap((f) => [f.corners[l], f.corners[r]]);
+  const yy = kind === 'floor' ? Math.min(...pts.map((p) => p[1])) : Math.max(...pts.map((p) => p[1]));
+  const x0 = Math.min(...pts.map((p) => p[0])), x1 = Math.max(...pts.map((p) => p[0])), z0 = Math.min(...pts.map((p) => p[2])), zf = Math.max(...pts.map((p) => p[2]));
+  // Come forward as far as the projector can light. Angled wings may reach further
+  // forward than that; they are drawn over the floor, as they stand on it.
+  for (let d = zf - z0 + depth; d > 0.2; d *= 0.94) {
+    const back = [[x0, yy, z0], [x1, yy, z0]], near = [[x1, yy, z0 + d], [x0, yy, z0 + d]];
+    const q = (kind === 'floor' ? [...back, ...near] : [near[1], near[0], back[1], back[0]]).map(room.project);
+    if (q.some((p) => !p)) continue;
+    const front = kind === 'floor' ? q.slice(2) : q.slice(0, 2);
+    if (front.every((p) => p[1] < 1.06 && p[1] > -0.06) && isConvexQuad(q) && fits(q)) return { corners: q, depth: d };
+  }
+  return null;
 }
 
 /** Longest projected edge in each direction, in units of image height. */
@@ -232,7 +313,7 @@ function projectedSize(c, aspect) {
  * shared edge unfold around it like cardboard; the rest are placed where the
  * audience sees them.
  */
-function unfold(frames, eye) {
+function unfold(frames, eye, touching) {
   frames.forEach((f) => {
     const c = v3.mad(v3.mad(f.O, f.U, 0.5), f.V, 0.5);
     const d = v3.sub(c, eye);
@@ -245,28 +326,25 @@ function unfold(frames, eye) {
     f.flatV = [sn * f.size[1], -cs * f.size[1]];
     f.flatO = [seen[0] - (f.flatU[0] + f.flatV[0]) / 2, seen[1] - (f.flatU[1] + f.flatV[1]) / 2];
   });
-  // Slide children so shared corners coincide on the sheet.
-  const done = new Set();
-  const settle = (i, guard = 0) => {
-    const f = frames[i];
-    if (done.has(i) || guard > 8) return;
-    done.add(i);
-    if (f.parent < 0 || !frames[f.parent]) return;
-    settle(f.parent, guard + 1);
-    const p = frames[f.parent];
-    const uv = [[0, 0], [1, 0], [1, 1], [0, 1]];
-    let dx = 0, dy = 0, n = 0;
-    for (let a = 0; a < 4; a++)
-      for (let b = 0; b < 4; b++) {
-        const q = p.surface.corners[a], r = f.surface.corners[b];
-        if (Math.hypot(q[0] - r[0], q[1] - r[1]) > SNAP) continue;
-        const at = (g, k) => [g.flatO[0] + g.flatU[0] * uv[k][0] + g.flatV[0] * uv[k][1], g.flatO[1] + g.flatU[1] * uv[k][0] + g.flatV[1] * uv[k][1]];
-        const P = at(p, a), R = at(f, b);
-        dx += P[0] - R[0]; dy += P[1] - R[1]; n++;
-      }
-    if (n) { f.flatO[0] += dx / n; f.flatO[1] += dy / n; }
-  };
-  frames.forEach((_, i) => settle(i));
+  // Slide pieces so touching points coincide on the sheet. Wall to wall first, so ink
+  // runs unbroken round the bend, then floors and ceilings hang off the widest wall.
+  const area = (f) => f.size[0] * f.size[1], at = (g, uv) => [g.flatO[0] + g.flatU[0] * uv[0] + g.flatV[0] * uv[1], g.flatO[1] + g.flatU[1] * uv[0] + g.flatV[1] * uv[1]];
+  const done = new Set(), left = new Set(frames.map((_, i) => i));
+  while (left.size) {
+    let best = null;
+    for (const i of done) for (const j of left) {
+      const pairs = touching(i, j); if (!pairs.length) continue;
+      const w = Math.min(2, pairs.length) + (frames[i].kind === 'wall' && frames[j].kind === 'wall' ? 10 : 0) + area(frames[i]) * 0.1;
+      if (!best || w > best.w) best = { i, j, pairs, w };
+    }
+    let j;
+    if (best) {
+      j = best.j; const f = frames[j]; let dx = 0, dy = 0;
+      for (const [a, b] of best.pairs) { const P = at(frames[best.i], a), R = at(f, b); dx += P[0] - R[0]; dy += P[1] - R[1]; }
+      f.flatO[0] += dx / best.pairs.length; f.flatO[1] += dy / best.pairs.length;
+    } else j = [...left].sort((a, b) => (frames[b].kind === 'wall') - (frames[a].kind === 'wall') || area(frames[b]) - area(frames[a]))[0];
+    done.add(j); left.delete(j);
+  }
 }
 
 /** A surface pretending to be a flat, head-on wall (independent routing). */
@@ -334,7 +412,17 @@ export function snapCorner(p, surfaces, selfId, radius = 0.012) {
       if (d < bd) { bd = d; best = c; }
     }
   }
-  return best ? { p: [...best], snapped: true } : { p, snapped: false };
+  if (best) return { p: [...best], snapped: true };
+  bd = radius * 0.7; // no corner near: rest on an edge instead, as a wall does on a floor
+  for (const s of surfaces) {
+    if (s.id === selfId || !s.on) continue;
+    for (let i = 0; i < 4; i++) {
+      const a = s.corners[i], b = s.corners[(i + 1) % 4], ex = b[0] - a[0], ey = b[1] - a[1];
+      const t = clamp(((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / (ex * ex + ey * ey || 1)), q = [a[0] + ex * t, a[1] + ey * t], d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (d < bd) { bd = d; best = q; }
+    }
+  }
+  return best ? { p: best, snapped: true } : { p, snapped: false };
 }
 
 export { applyH, m3 };

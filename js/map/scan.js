@@ -4,7 +4,8 @@
 // show up as clean homographies in that data, so they can be found automatically,
 // straightened from the camera's point of view, and joined where they meet.
 
-import { applyH, homographyLSQ, isConvexQuad, polygonArea, rng } from '../core/math.js';
+import { applyH, homographyLSQ, isConvexQuad, m3, polygonArea, quadHomography, rng } from '../core/math.js';
+import { levelFromWalls, makeSurface } from './geometry.js';
 
 /** The list of frames to project. Each stripe is followed by its negative. */
 export function scanPlan(width = 1920, height = 1080, cell = 10) {
@@ -182,12 +183,35 @@ function largestRect(mask, gw, gh, band) {
 }
 
 /**
- * Turn walls into surfaces: rectangles that look upright and square from where
- * the camera stood, joined where two walls meet.
+ * Tell floors and ceilings from walls by how the planes sit in the photo: a floor
+ * runs along the feet of the walls, a ceiling along their tops.
  */
-export function planesToSurfaces(found) {
+function planeRoles({ planes, gw, gh, pts }) {
+  const L = new Int8Array(gw * gh).fill(-1), n = planes.length, roles = new Array(n).fill('wall');
+  for (const q of pts) L[q.g[1] * gw + q.g[0]] = q.label;
+  const over = Array.from({ length: n }, () => new Array(n).fill(0)), beside = Array.from({ length: n }, () => new Array(n).fill(0)), at = Array.from({ length: n }, () => new Array(n).fill(0));
+  const next = (x, y, dx, dy) => { for (let k = 1; k < 5; k++) { const X = x + dx * k, Y = y + dy * k; if (X >= gw || Y >= gh) return -1; const l = L[Y * gw + X]; if (l >= 0) return l; } return -1; };
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const a = L[y * gw + x]; if (a < 0) continue;
+    if (y + 1 < gh && L[(y + 1) * gw + x] !== a) { const b = next(x, y, 0, 1); if (b >= 0 && b !== a) { over[a][b]++; at[a][b] += y; } }
+    if (x + 1 < gw && L[y * gw + x + 1] !== a) { const b = next(x, y, 1, 0); if (b >= 0 && b !== a) { beside[a][b]++; beside[b][a]++; } }
+  }
+  for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
+    if (a === b || over[a][b] < gw * 0.07 || over[a][b] < 1.4 * beside[a][b] || over[a][b] < 2 * over[b][a]) continue;
+    if (at[a][b] / over[a][b] > gh * 0.42) roles[b] = 'floor'; else roles[a] = 'ceiling';
+  }
+  return roles.includes('wall') ? roles : roles.map(() => 'wall');
+}
+
+/**
+ * Turn planes into surfaces. Walls become rectangles that look upright and square
+ * from where the camera stood, joined where they meet. Floors are then laid out from
+ * the walls, because a camera at eye height sees a floor too steeply to square it.
+ */
+export function planesToSurfaces(found, opts = {}) {
   const { planes, step, gw, gh, pts } = found;
   if (!planes.length) return [];
+  const roles = planeRoles(found);
   const masks = planes.map(() => new Uint8Array(gw * gh));
   for (const q of pts) if (q.label >= 0) masks[q.label][q.g[1] * gw + q.g[0]] = 1;
   for (const m of masks) {
@@ -202,7 +226,7 @@ export function planesToSurfaces(found) {
       }
     }
   }
-  let rects = masks.map((m, i) => ({ ...largestRect(m, gw, gh), i })).filter((r) => r.area > gw * gh * 0.01);
+  let rects = masks.map((m, i) => ({ ...largestRect(m, gw, gh), i })).filter((r) => roles[r.i] === 'wall' && r.area > gw * gh * 0.01);
 
   // Neighbouring walls get one common top and bottom so their corners can meet.
   if (rects.length > 1) {
@@ -241,8 +265,17 @@ export function planesToSurfaces(found) {
       out[k].corners[a] = [...m]; out[k + 1].corners[b] = [...m];
     }
   }
-  return out.filter((s) => isConvexQuad(s.corners) && Math.abs(polygonArea(s.corners)) > 0.004)
-    .map((s) => ({ ...s, H: planes[s.plane].H }));
+  const walls = out.filter((s) => isConvexQuad(s.corners) && Math.abs(polygonArea(s.corners)) > 0.004).map((s) => ({ ...s, kind: 'wall', H: planes[s.plane].H }));
+  for (const kind of ['floor', 'ceiling']) {
+    const k = roles.map((r, i) => (r === kind ? i : -1)).filter((i) => i >= 0).sort((a, b) => planes[b].count - planes[a].count)[0];
+    if (k === undefined || !walls.length) continue;
+    const back = m3.inv(planes[k].H);
+    // Come forward only as far as the camera really saw lit ground.
+    const seen = (q) => { const Q = quadHomography(q); let ok = 0, n = 0; if (!Q) return false; for (let v = kind === 'floor' ? 0.35 : 0.05; v < (kind === 'floor' ? 1 : 0.7); v += 0.15) for (let u = 0.12; u < 0.95; u += 0.15) { const c = applyH(back, applyH(Q, [u, v])), x = Math.round(c[0] / step), y = Math.round(c[1] / step); n++; if (x >= 0 && y >= 0 && x < gw && y < gh && masks[k][y * gw + x]) ok++; } return ok > n * 0.72; };
+    const got = levelFromWalls(walls.map((w) => makeSurface(w.corners, { kind: 'wall' })), opts.room, kind, { depth: 3, fits: seen });
+    if (got) walls.push({ plane: k, kind, corners: got.corners, cam: got.corners.map((p) => applyH(back, p).slice(0, 2)), H: planes[k].H });
+  }
+  return walls;
 }
 
 /** One call from frames to surfaces. */
@@ -250,6 +283,6 @@ export function solveScan(plan, frames, w, h, opts) {
   const dec = decodeScan(plan, frames, w, h);
   if (dec.coverage < 0.03) return { ok: false, reason: 'dark', coverage: dec.coverage, surfaces: [] };
   const found = findPlanes(dec, opts);
-  const surfaces = planesToSurfaces(found);
+  const surfaces = planesToSurfaces(found, opts);
   return { ok: surfaces.length > 0, reason: surfaces.length ? '' : 'noplanes', coverage: dec.coverage, planes: found.planes.length, surfaces };
 }
