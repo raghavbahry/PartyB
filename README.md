@@ -103,7 +103,7 @@ With a slow wireless projector it plays early by exactly the delay you set. It e
 
 ### The dancers
 
-![Hoop, silks, pole, kick line, twin poles and fire](docs/late.jpg)
+![Hoop, silks, kick line, twin poles and fire](docs/late.jpg)
 
 Six people with real anatomy, skin, eyes and hair, all adults, always clothed. They move the way real dancers moved: Temple is danced from recordings of a trained Bharatanatyam dancer, and the two in Tango were recorded together. Nobody has recorded a pole, hoop, silk, chair, fan or kick-line routine we could use, so those are written by hand, pose by pose: hands stay locked to what they hold, and a spin speeds up when the body tucks in. Umbra finds the beat inside every recording and bends it to yours, so the foot that hit the studio floor hits it on your kick.
 
