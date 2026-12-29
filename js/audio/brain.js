@@ -3,66 +3,25 @@
 //
 //   samples -> spectrum -> onsets -> tempo -> beat clock -> bars and phrases
 //                       -> tonality                      -> break / build / drop
+//                       -> loudness, weight, sparkle     -> verse / chorus
+//   networks (nets.js, in a worker) -> beats for any music -> the clock (meter.js)
+//                                   -> what kind of music  -> palate.js
+//
+// With the networks running it follows anything with a pulse, drums or no drums. If they
+// cannot load, the part that listens for kicks still runs a club night by itself.
 //
 // The beat clock is predictive. Once locked it knows when the next kick lands,
 // which lets the renderer run early enough to cancel a slow wireless projector.
 
 import { clamp, fract, lerp, mod, smoothstep } from '../core/math.js';
+import { FFTPlan } from './fft.js';
+import { Meter } from './meter.js';
+import { Palate } from './palate.js';
 
 export const HOP = 512;
 const FFT = 2048;
 const FFT_LONG = 8192;
 export const SPECTRUM_BANDS = 64;
-
-/** In-place radix-2 FFT with cached twiddles. */
-export class FFTPlan {
-  constructor(n) {
-    this.n = n;
-    this.cos = new Float32Array(n / 2);
-    this.sin = new Float32Array(n / 2);
-    this.win = new Float32Array(n);
-    this.rev = new Uint32Array(n);
-    this.re = new Float32Array(n);
-    this.im = new Float32Array(n);
-    const bits = Math.log2(n);
-    for (let i = 0; i < n / 2; i++) {
-      this.cos[i] = Math.cos((2 * Math.PI * i) / n);
-      this.sin[i] = Math.sin((2 * Math.PI * i) / n);
-    }
-    for (let i = 0; i < n; i++) {
-      this.win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n);
-      let r = 0;
-      for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b);
-      this.rev[i] = r;
-    }
-  }
-  /** Reads n samples ending at `end` from a ring buffer, writes magnitudes. */
-  mags(ring, end, out) {
-    const { n, re, im, rev, win, cos, sin } = this;
-    const L = ring.length;
-    let p = end - n;
-    while (p < 0) p += L;
-    for (let i = 0; i < n; i++) {
-      re[rev[i]] = ring[(p + i) % L] * win[i];
-      im[i] = 0;
-    }
-    for (let size = 2; size <= n; size <<= 1) {
-      const half = size >> 1, step = n / size;
-      for (let i = 0; i < n; i += size) {
-        for (let j = 0, k = 0; j < half; j++, k += step) {
-          const a = i + j, b = a + half;
-          const tr = re[b] * cos[k] + im[b] * sin[k];
-          const ti = im[b] * cos[k] - re[b] * sin[k];
-          re[b] = re[a] - tr; im[b] = im[a] - ti;
-          re[a] += tr; im[a] += ti;
-        }
-      }
-    }
-    const s = 4 / n;
-    for (let i = 0; i < n / 2; i++) out[i] = Math.sqrt(re[i] * re[i] + im[i] * im[i]) * s;
-    return out;
-  }
-}
 
 /** Running mean and deviation, used for adaptive thresholds. */
 class Stats {
@@ -156,6 +115,8 @@ export class Brain {
     this.chroma = new Float32Array(12); this.key = 9; this.major = false; this.keyConf = 0;
     this.verify = null;
     this.gapArmed = true;
+    this.meter = new Meter(); this.heardAt = -99; this.barLen = 4; this.palate = new Palate();
+    this.log = []; this.lastRise = -999; this.calm = 0; this.tones = []; this.usual = undefined; this.sum = { l: 0, lo: 0, hi: 0, d: 0, n: 0 }; this.level = 0.5; this.drive = 0.5; this.driven = true; this.changedBeat = -99; this.lift = 0;
     this.events = [];
     this.wave = new Float32Array(512);
   }
@@ -163,11 +124,19 @@ export class Brain {
   emit(type, data = {}) { this.events.push({ type, time: this.time, beat: this.beatPos, ...data }); }
   drain() { const e = this.events; this.events = []; return e; }
 
+  /** One reading from the beat network, stamped with the moment it is about. */
+  hear(t, beat, down, low) { if (this.quiet > 1.5) { beat *= 0.2; down *= 0.2; } this.meter.feed(t, beat, down, low); this.heardAt = this.time; }
+  /** What the other network says this sounds like. */
+  taste(tags) { if (this.quiet < 1) this.palate.add(tags, this); }
+  get style() { return this.palate.style; }
+  /** True while the networks are at work and have found a pulse. */
+  get following() { return this.meter.bpm > 0 && this.time - this.heardAt < 2; }
+
   /** Feed exactly HOP mono samples. `endTime` is the time of the last sample. */
   process(block, endTime) {
     const dt = HOP / this.sr;
     this.time = endTime ?? this.time + dt;
-    this.frames++;
+    this.frames++; if (this.meter.hold && this.time > (this.manualUntil || 0)) this.meter.hold = false;
     const { ring } = this;
     let rms = 0;
     const k1 = 1 - Math.exp((-2 * Math.PI * 150) / this.sr);
@@ -198,7 +167,7 @@ export class Brain {
     const flux = this.#flux(rise);
     this.#onsets(flux);
     this.#advance(dt);
-    if (this.frames % Math.round(this.rate / 4) === 0) this.#tempo();
+    if (this.frames % Math.round(this.rate / 4) === 0 && this.time - this.heardAt > 2) this.#tempo();
     if (this.frames % 6 === 0) this.#tonality();
     this.#structure(dt);
     return this;
@@ -230,7 +199,7 @@ export class Brain {
       let s = 0;
       const i0 = Math.max(1, Math.floor(lo / hz)), i1 = Math.max(i0 + 1, Math.ceil(hi / hz));
       for (let i = i0; i < i1; i++) s += mag[i] * mag[i];
-      s = Math.sqrt(s);
+      s = Math.sqrt(s); (this.raw ||= {})[k] = s;
       this.peak[k] = Math.max(s, this.peak[k] * Math.exp(-dt / 12), this.ref * share);
       const v = clamp((s / this.peak[k]) * (this.quiet > 2 ? 0 : 1));
       this.bands[k] = v;
@@ -451,8 +420,13 @@ export class Brain {
   }
 
   #advance(dt) {
-    if (!this.bpm) return;
-    this.beatPos += (dt * this.bpm) / 60;
+    { const S = this.sum, r = this.raw; S.l += this.total * this.total; S.lo += r.sub * r.sub + r.kick * r.kick + r.low * r.low; S.hi += r.high * r.high + r.air * r.air; S.d += this.flux.mid + this.flux.high + 0.5 * this.flux.knock; S.n++; const T = (this.tone ||= new Float32Array(20)); for (let i = 0; i < 20; i++) { const a = Math.floor(this.specEdges[i * 3 + 2] / (this.sr / FFT)), b = Math.max(a + 1, Math.floor(this.specEdges[i * 3 + 5] / (this.sr / FFT))); let e = 0; for (let k = a; k < b && k < this.mag.length; k++) e += this.mag[k] * this.mag[k]; T[i] += e; } }
+    if (this.following) {
+      const m = this.meter, want = m.beatAt(this.time), next = this.beatPos + (dt * m.bpm) / 60, err = want - next, fresh = !this.bpm || Math.abs(m.bpm / this.bpm - 1) > 0.05;
+      if (fresh && this.bpm) this.emit('tempo', { bpm: m.bpm }); this.bpm = m.bpm; this.conf = m.conf; this.lockAge = m.age;
+      if (Math.abs(err) > 0.22) { this.beatPos = want; if (Math.abs(want - this.beatIndex) > 2) this.beatIndex = Math.floor(want) - 1; } else this.beatPos = next + err * Math.min(1, dt * 7);
+      if (m.bar !== this.barLen || mod(m.one - this.barOffset, m.bar)) { this.barLen = m.bar; this.barOffset = mod(m.one, m.bar); this.phraseOrigin = this.barOffset + m.bar * Math.round((this.phraseOrigin - this.barOffset) / m.bar); }
+    } else if (!this.bpm) return; else this.beatPos += (dt * this.bpm) / 60;
     // Collect a coarse spectrum per beat to spot where bars begin.
     for (let i = 0; i < 24; i++) this.beatSpec[i] += this.spectrum[Math.floor((i * SPECTRUM_BANDS) / 24)];
     this.beatSpecN++;
@@ -479,7 +453,7 @@ export class Brain {
     this.freshAvg = lerp(this.freshAvg ?? fresh, fresh, 0.06);
     if (this.kickPresence > 0.5) this.barScore[j] += clamp(fresh - this.freshAvg, -0.3, 0.3) - clap * 0.12;
     this.beatClap = 0;
-    if (!this.barLocked && this.lockAge > 4) {
+    if (!this.barLocked && this.lockAge > 4 && !this.following) {
       let b = this.barOffset;
       for (let i = 0; i < 4; i++) if (this.barScore[i] > this.barScore[b] + 0.8) b = i;
       if (b !== this.barOffset) { this.barOffset = b; this.phraseOrigin = idx - mod(idx - b, 4); }
@@ -489,7 +463,33 @@ export class Brain {
     const T = 60 / this.bpm;
     const hit = this.kickHist.some((t) => Math.abs(this.time - T - t) < T * 0.24);
     this.kickPresence = lerp(this.kickPresence, hit ? 1 : 0, 0.3);
-    this.emit('beat', { index: idx, inBar: mod(idx - this.barOffset, 4), inPhrase: mod(idx - this.phraseOrigin, 32), bar: Math.floor((idx - this.phraseOrigin) / 4) });
+    this.emit('beat', { index: idx, inBar: mod(idx - this.barOffset, this.barLen), inPhrase: mod(idx - this.phraseOrigin, this.barLen * 8), bar: Math.floor((idx - this.phraseOrigin) / this.barLen) });
+    this.#sections(idx);
+  }
+
+  /**
+   * Verse, chorus, bridge. Not every song has a breakdown and a drop, but nearly every song
+   * gets bigger and smaller, and does it where a phrase begins. Once a beat: is this louder,
+   * heavier, brighter and busier than the last few bars were?
+   */
+  #sections(idx) {
+    const S = this.sum, db = (x) => 10 * Math.log10(x / Math.max(1, S.n) + 1e-10), L = this.log; if (S.n < 4) return;
+    { const T = this.tone, v = Array.from(T, db), m = v.reduce((a, b) => a + b) / 20; (this.tones ||= []).push(v.map((x) => x - m)); T.fill(0); if (this.tones.length > 24) this.tones.shift(); } L.push([db(S.l), db(S.lo), db(S.hi), S.d / S.n]); this.sum = { l: 0, lo: 0, hi: 0, d: 0, n: 0 }; if (L.length > 160) L.shift();
+    { const club = this.palate.club, falling = this.kickPresence < this.drive; this.drive = lerp(this.drive, this.kickPresence, falling ? (club ? 0.007 : 0.035) : 0.05); this.driven = this.drive > (this.driven ? (club ? 0.22 : 0.4) : 0.55); } // a club track may lose its kick for a minute; a ballad never had one
+    const n = L.length, mean = (a, b, k) => { let s = 0; for (let i = Math.max(0, a); i < b; i++) s += L[i][k]; return s / Math.max(1, b - Math.max(0, a)); }; if (n < 10) return;
+    const loud = L.map((x) => x[0]).sort((a, b) => a - b), lo = loud[Math.floor(n * 0.1)], hi = loud[Math.floor(n * 0.92)]; this.level = lerp(this.level, clamp((mean(n - 4, n, 0) - lo) / Math.max(5, hi - lo)), 0.4);
+    const since = idx - this.changedBeat, line = mod(idx - this.phraseOrigin, this.barLen * 4) <= 1, bar1 = mod(idx - this.barOffset, this.barLen) <= 1, now = line ? 1 : 2, from = n - now - this.barLen * 2, d = [0, 1, 2].map((k) => mean(n - now, n, k) - mean(from, n - now, k)), bz = mean(n - now, n, 3) / (mean(from, n - now, 3) + 1e-3);
+    // new instruments change the colour of the sound even when a loud master hides the lift
+    const T = this.tones, tn = T.length, avg = (a, b) => { const o = new Float32Array(20); for (let i = Math.max(0, a); i < b; i++) for (let k = 0; k < 20; k++) o[k] += T[i][k] / (b - Math.max(0, a)); return o; }, A = avg(tn - now, tn), Z = avg(tn - now - this.barLen * 2, tn - now); let far = 0; for (let k = 0; k < 20; k++) far += (A[k] - Z[k]) ** 2; far = Math.sqrt(far / 20); this.usual = lerp(this.usual ?? far, far, 0.03); const fresh = clamp(far / (this.usual + 0.6) - 1.15, 0, 1.4);
+    const raw = clamp(d[0] / 5, -1.6, 1.6) + 0.6 * clamp(d[1] / 7, -1.5, 1.5) + 0.5 * clamp(d[2] / 6, -1.5, 1.5) + 0.5 * clamp(Math.log2(bz + 0.1), -1.2, 1.2), up = raw + (raw > -0.12 ? 0.75 : -0.4) * fresh; this.lift = up; this.calm = (this.calm || 0) * 0.982;
+    if (since < this.barLen * 3 || !(line || bar1)) return; const need = (line ? 0.92 : 1.35) + this.calm;
+    if (up > need) { this.changedBeat = idx - now + 1; this.calm += 0.5; if (!this.driven || !this.palate.club) this.phraseOrigin = this.barOffset + this.barLen * Math.round((idx - this.barOffset) / this.barLen); this.emit('section', { up: true, strength: clamp(0.35 + 0.28 * up) }); this.#chapter(true, up); }
+    else if (up < -need) { this.changedBeat = idx - now + 1; this.calm += 0.25; if (!this.driven || !this.palate.club) this.phraseOrigin = this.barOffset + this.barLen * Math.round((idx - this.barOffset) / this.barLen); this.emit('section', { up: false, strength: clamp(0.35 - 0.28 * up) }); this.#chapter(false, -up); }
+  }
+  /** Songs that are not built on a kick drum move through the same moods as the ones that are. */
+  #chapter(up, how) {
+    if (this.state === 'silence' || (this.driven && (this.state === 'break' || this.state === 'build'))) return;
+    if (up) { const s = clamp(0.4 + 0.22 * how); if (this.driven && this.palate.club) return; const far = this.beatPos - (this.lastRise ?? -999); if (how > 0.95 && far > this.barLen * 11) { this.lastRise = this.beatPos; this.emit('drop', { strength: s, beats: 0, small: s < 0.5, chorus: true }); this.#set('drop'); } else if (this.level > 0.55 && this.state === 'groove') this.#set('peak'); } else if (!this.driven) this.#set('groove'); // with a kick drum running, only its absence is a breakdown
   }
 
   #tonality() {
@@ -547,7 +547,7 @@ export class Brain {
     const kick = this.kickJust; this.kickJust = false;
 
     // Overall energy: loudness, low end and how busy the top is.
-    const target = clamp(0.45 * this.loud + 0.35 * clamp(1.3 - sinceKick / 3) + 0.2 * (this.env.high * 0.5 + this.env.air * 0.5));
+    const target = this.driven ? clamp(0.45 * this.loud + 0.35 * clamp(1.3 - sinceKick / 3) + 0.2 * (this.env.high * 0.5 + this.env.air * 0.5)) : clamp(0.16 + 0.34 * this.level + 0.24 * this.loud + 0.16 * clamp(this.hits.snare + this.hits.hat) + 0.24 * clamp(this.palate.vigour));
     this.energy = lerp(this.energy, this.quiet > 2 ? 0 : target, 1 - Math.exp(-dt / 1.1));
 
     const slow = 1 - Math.exp(-dt / 1.5);
@@ -557,7 +557,14 @@ export class Brain {
     this.trend.loud = lerp(this.trend.loud, this.loud, slow);
 
     if (this.quiet > 3) { this.#set('silence'); this.tension = lerp(this.tension, 0, slow); return; }
-    if (this.state === 'silence') this.#set(kick ? 'groove' : 'intro');
+    if (this.state === 'silence') { this.#set(kick ? 'groove' : 'intro'); this.log.length = 0; }
+    if (!this.driven) {
+      // no kick to wait for: the song's own rise and fall is the story
+      const age = this.beatPos - this.stateBeat; this.verify = null; this.breakFrom = this.time;
+      if (this.state === 'break' || this.state === 'build') this.#set('groove'); if (this.state === 'intro' && age > this.barLen * 4) this.#set('groove');
+      if (this.state === 'drop' && age > this.barLen * 4) this.#set(this.level > 0.5 ? 'peak' : 'groove'); if (this.state === 'peak' && (age > this.barLen * 24 || this.level < 0.35)) this.#set('groove');
+      const swell = clamp((this.trend.loud - (this.swell ?? this.trend.loud)) * 3); this.swell = lerp(this.swell ?? this.trend.loud, this.trend.loud, 1 - Math.exp(-dt / 9)); this.tension = lerp(this.tension, swell * 0.55, 1 - Math.exp(-dt / 1.2)); this.gapArmed = true; return;
+    }
 
     const hollow = this.state === 'break' || this.state === 'build' || this.state === 'intro';
     if (!hollow && sinceKick > 3.4 && this.time - this.stateTime > 1) {
@@ -599,7 +606,7 @@ export class Brain {
           // Drops land on the one. Use it to fix the bar and the phrase.
           const beat = Math.round(this.beatPos);
           this.phraseOrigin = beat;
-          this.barOffset = mod(beat, 4);
+          this.barOffset = mod(beat, this.barLen); if (this.following && !this.meter.locked) this.meter.one = this.barOffset;
           this.barScore.fill(0); this.barScore[this.barOffset] = from === 'intro' ? 0.5 : 4;
         }
         this.emit('drop', { strength, beats, small: strength < 0.5 });
@@ -617,20 +624,20 @@ export class Brain {
       }
     }
 
-    if (this.state === 'drop' && this.beatPos - this.stateBeat > 32) this.#set('peak');
+    if (this.state === 'drop' && this.beatPos - this.stateBeat > this.barLen * 8) this.#set('peak');
     if (this.state === 'peak' && this.beatPos - this.stateBeat > 64) this.#set('groove');
   }
 
   // ---- clock ------------------------------------------------------------------
   /** Beat position at a time in the near future (or past). */
   beatAt(t) { return this.bpm ? this.beatPos + ((t - this.time) * this.bpm) / 60 : t * 2; }
-  barAt(t) { return (this.beatAt(t) - this.barOffset) / 4; }
-  phraseAt(t) { return (this.beatAt(t) - this.phraseOrigin) / 32; }
+  barAt(t) { return (this.beatAt(t) - this.barOffset) / this.barLen; }
+  phraseAt(t) { return (this.beatAt(t) - this.phraseOrigin) / (this.barLen * 8); }
 
   /** "This is the one": snap bar and phrase to the nearest beat. */
   setOne() {
     const b = Math.round(this.beatPos);
-    this.phraseOrigin = b; this.barOffset = mod(b, 4); this.barLocked = true; this.barOffsetManual = true;
+    this.phraseOrigin = b; this.barOffset = mod(b, this.barLen); this.barLocked = true; this.barOffsetManual = true; this.meter.one = this.barOffset; this.meter.locked = true;
   }
   tap(t) {
     const taps = (this.taps ||= []);
@@ -644,9 +651,9 @@ export class Brain {
       this.beatPos = Math.round(this.beatPos) + ((this.time - t) * this.bpm) / 60;
       this.beatIndex = Math.floor(this.beatPos);
       this.conf = 0.9; this.lockAge = 8;
-      this.manualUntil = this.time + 20;
+      this.manualUntil = this.time + 20; Object.assign(this.meter, { bpm: this.bpm, beatPos: this.beatPos, t: this.time, age: 20, seen: [], off: 0, hold: true });
     }
     return taps.length;
   }
-  releaseManual() { this.manualUntil = 0; this.barLocked = false; this.barOffsetManual = false; }
+  releaseManual() { this.manualUntil = 0; this.barLocked = false; this.barOffsetManual = false; this.meter.hold = false; this.meter.locked = false; }
 }

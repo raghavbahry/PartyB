@@ -16,8 +16,10 @@ export const cut = {
   corset: (hem = 0.27, front = 0.755, back = 0.7, cinch = 0.13) => ({ top: [hem, front, back, -0.045], topB: [1, 2, 0.006, 0.75], topC: [0, 0, cinch, 0.001] }),
   /** A stage two-piece: a full cup and a wide band, straps over the shoulder. */
   band: (hem = 0.625, front = 0.75, back = 0.675, strap = 0.0065) => ({ top: [hem, front, back, -0.045], topB: [1, 2, 0.0045, 0.8], topC: [0, 0, 0, strap] }),
-  /** One piece: the same bodice carried down into the briefs. */
-  body: (front = 0.755, back = 0.5, strap = 0.007, cinch = 0.05) => ({ top: [0.2, front, back, -0.045], topB: [1, 2, 0.004, 0.75], topC: [0, 0, cinch, strap] }),
+  /** A bikini top: two cups on a narrow band. `tie` 1 goes round the neck, 2 over the shoulders, 3 stays up by itself. */
+  bikini: (tie = 1, high = 0.112, hem = 0.612) => ({ top: [hem, high, 0, -0.045], topB: [1, 2, 0.0035, 0.95], topC: [0, 0, 0, tie] }),
+  /** And the bottom that goes with it, narrow at the hip. */
+  tiny: (waist = 0.172, rise = 0.112, thick = 0.003) => ({ bot: [waist, 0.12, thick, 0], more: [rise, 9, 0, 0] }),
   /** Dance briefs, higher at the hip. */
   briefs: (waist = 0.25, rise = 0.075, thick = 0.004) => ({ bot: [waist, 0.12, thick, 0], more: [rise, 9, 0, 0] }),
   gloves: (o, from = 0.5, slot = 2) => ({ ...o, more: [o.more?.[0] || 0, from, slot, 0] }),

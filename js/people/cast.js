@@ -4,7 +4,8 @@ import { TAU, clamp, damp, lerp, rng, smoothstep } from '../core/math.js';
 import { Body, Hull, Strings } from './cloth.js';
 import { CLOTH_W } from './draw.js';
 import { Actor } from './acts.js';
-import { Player, dress, ground, soles } from './motion.js';
+import { Mane } from './hair.js';
+import { Player, dress, ground, plant, soles, Zest } from './motion.js';
 import { Q, Rig, V } from './rig.js';
 import { Tailor, posed } from './tailor.js';
 import { HANDS, Jewels, blendHand, setFineness } from './wardrobe.js';
@@ -30,7 +31,7 @@ export class Troupe {
   /** Dress one more dancer. False when everyone is ready. */
   next() { const t = this.todo.shift(); if (t) t(); return this.todo.length > 0; }
   /** Called when the curtain goes up: cloth falls into place for the pose they hold now. */
-  enter() { while (this.next()); for (const f of this.figs) { f.warm = 5; if (f.player) { f.player.now = null; f.player.pose = null; } f.hairS && f.hairS.list.forEach((c) => (c.P = null)); f.dangle && f.dangle.list.forEach((c) => (c.P = null)); for (const c of f.cloths) c.sim.fresh = true; } }
+  enter() { while (this.next()); for (const f of this.figs) { f.warm = 5; if (f.player) { f.player.now = null; f.player.pose = null; } f.hairS && f.hairS.list.forEach((c) => (c.P = null)); if (f.mane) f.mane.fresh = true; f.dangle && f.dangle.list.forEach((c) => (c.P = null)); for (const c of f.cloths) c.sim.fresh = true; } }
   make(c, k, n, look) {
     const { got } = this, ch = got[c.who], rig = got.rig, r = new Rig(ch, rig), t = tailor(ch, rig), S = this.style, sc = this.scale * (c.size || 1), base = r.extra, hairs = rig.bones.length; r.place.s = sc;
     const J = new Jewels(t), braid = c.braid ? spineLine(t, 14, c.braid) : null, kit = c.wear(t, J, { base, hairs, braid, scale: sc, look, R: this.R, k }), tone = SKIN[c.tone || 'wheat'], mean = MEAN[ch.male ? 'm' : 'f'];
@@ -41,7 +42,8 @@ export class Troupe {
     f.cloths.forEach((q) => { q.sim.f = f; q.row = this.rows; q.grid = new Float32Array(q.cols * q.rows * 3); this.rows += q.rows; });
     f.all = new Body(r, 'all'); f.low = new Hull(r); f.nape = new Body(r, 'hair');
     const list = []; const cn = ch.parts[c.hair]?.chain;
-    if (cn && c.hair === 'hair_long') { const N = rig.nodes + 1; for (let q = 0; q < rig.chains; q++) list.push({ bone: r.i('head'), rest: cn.slice(q * N, (q + 1) * N), spring: 0.09, damp: 0.955, pad: 0.004 }); }
+    const loose = c.hair === 'hair_long' && !(look.statue?.[0] > 0); if (loose || c.cut) { f.hair = null; f.shoulders = new Body(r, 'mane'); f.mane = new Mane(ch, rig, c.cut || 'waves', { seed: this.R(), share: c.strands || (n > 5 ? 0.3 : n > 2 ? 0.45 : n > 1 ? 0.7 : 1), length: c.long, body: f.shoulders }); f.mane.groom(r); }
+    if (cn && c.hair === 'hair_long' && !loose) { const N = rig.nodes + 1; for (let q = 0; q < rig.chains; q++) list.push({ bone: r.i('head'), rest: cn.slice(q * N, (q + 1) * N), spring: 0.09, damp: 0.955, pad: 0.004 }); }
     if (braid) list.push({ bone: r.i('head'), rest: braid, spring: 0.006, damp: 0.975, pad: 0.006 });
     f.hairS = list.length ? new Strings(list, sc) : null;
     f.dangle = c.dangle ? new Strings(['L', 'R'].map((s) => { const e = V.add(t.lobe(s), [s === 'L' ? 0.003 : -0.003, 0, 0.004]); return { bone: r.i('head'), rest: [e, V.add(e, [0, -0.045, 0])], spring: 0, damp: 0.985 }; }), sc) : null;
@@ -59,13 +61,13 @@ export class Troupe {
       // ---- the dance itself
       const lead = f.mate && f.partner < this.figs.indexOf(f) ? f.mate : null, phrase = S.phrase || 8, beat = B - lag;
       if (lead) { const w = lead.player.now; if (w && f.player.now?.at !== w.at) { const c = w.c.pair; f.player.start(w.at, bpm, {}, { ...w, c: f.player.constructor.clip(this.got.moves, c) }); f.player.now.at = w.at; } }
-      const now = f.player.update(beat, dt, { bpm, phrase, snap: S.snap * (0.6 + 0.5 * e), tempo: slow, mirror: S.mirror === false ? false : S.unison && !lead ? ((Math.floor(B / phrase) + (f.flip ? 1 : 0)) % 2 === 1) : undefined, melt: S.melt || 1.1 });
-      const amp = f.travel ?? S.travel ?? 1, pose = { ...now, root: [now.root[0] * amp, now.root[1], now.root[2] * amp] }; // a copy: the player still needs the real one to join phrases
+      const now = f.player.update(beat, dt, { bpm, phrase, snap: S.snap * (0.6 + 0.5 * e), tempo: slow, mirror: S.mirror === false ? false : S.unison && !lead ? ((Math.floor(B / phrase) + (f.flip ? 1 : 0)) % 2 === 1) : undefined, melt: S.melt || 1.1, front: !S.path && !S.scroll && !this.couple(), wish: clamp(e * (sig.state === 'break' ? 0.5 : 1)) * (S.tempo < 0.85 ? 0.45 : 1) });
+      const amp = f.travel ?? S.travel ?? 1, pose = { ...now, q: S.still ? now.q : (f.zest ||= new Zest()).apply(now.q, dt, 0.35 + 0.75 * e), root: [now.root[0] * amp, now.root[1], now.root[2] * amp] }; // a copy: the player still needs the real one to join phrases
       dress(r, pose, { heels: f.heels }); r.solve();
       this.layer(f, sig, dt, S, e);
       this.hands(f, sig, S, B); r.solve(); ground(r, pose.low * (S.air ?? 1), f.heels);
       this.stand(f, r, sig, dt, S, g, floor, opt);
-      r.solve(); ground(r, pose.low * (S.air ?? 1), f.heels); if (lead) this.hold(f, lead);
+      r.solve(); ground(r, pose.low * (S.air ?? 1), f.heels); if (lead) this.hold(f, lead); if (!S.scroll) plant(r, (f.feet ||= {}), floor, dt);
       this.trail(f, sig, dt, S, floor);
     }
     this.first = false; this.pack();
@@ -73,20 +75,18 @@ export class Troupe {
 
   /** Written acts: the actor supplies the pose, the prop decides where they turn. */
   perform(f, sig, dt, S, g, floor, opt) {
-    const r = f.r, A = f.actor, B = sig.beat - (f.lag || 0) * (0.3 + g[6]), pose = A.update(sig, B, dt), up = pose.foot, b = B * Math.PI, e = sig.energy;
-    // nobody holds perfectly still: the free parts drift, the ribs breathe with the bar
-    pose.q[3] = Q.mul(pose.q[3], Q.euler(0.035 * Math.sin(b * 0.25 + f.seed * 5), 0.03 * Math.sin(b * 0.125), 0.03 * Math.sin(b * 0.25 + 1))); for (const [j, k] of [[8, 0], [12, 1]]) if (!A.next[k ? 'R' : 'L']) pose.q[j] = Q.mul(pose.q[j], Q.euler(0.06 * Math.sin(b * 0.25 + k * 2), 0, 0.07 * Math.sin(b * 0.25 + k + f.seed * 3))); for (const j of [15, 19]) pose.q[j] = Q.mul(pose.q[j], Q.euler(0.025 * (1 - up) * Math.sin(b * 0.25 + j), 0, 0));
+    const r = f.r, A = f.actor, B = sig.beat - (f.lag || 0) * (0.3 + g[6]), pose = A.update(sig, B, dt), up = pose.foot, e = sig.energy;
     dress(r, pose, { heels: f.heels }); const w = opt.wide || 1.6; f.yawNow = A.yaw + (f.turn || 0); r.place.yaw = f.yawNow; r.place.p = [f.home[0] * Math.min(1, w / 1.5) + (opt.x || 0), floor, f.home[1] + (opt.z || 0)]; r.solve();
-    f.sway = up * (0.55 + 0.45 * e); this.layer(f, sig, dt, S, e); this.hands(f, sig, S, B, pose.hands); A.settle(S.act.prop); r.solve();
+    f.sway = up * (0.55 + 0.45 * e); this.layer(f, sig, dt, S, e); this.hands(f, sig, S, B, pose.hands); A.settle(S.act.prop); if (!S.act.prop.orbit) plant(r, (f.feet ||= {}), floor, dt, up > 0.75); r.solve();
   }
 
   /** Everything that hangs, and the face. */
   trail(f, sig, dt, S, floor) {
     const r = f.r;
     const wind = [0.5 * Math.sin(sig.flow * 0.7 + f.seed * 9) * (S.wind || 0), 0, 0.4 * Math.cos(sig.flow * 0.5) * (S.wind || 0) + (S.gust || 0)];
-      f.all.update(); f.low.update(); f.nape.update(); let h = null; const first = this.first; if (f.hairS || f.dangle) { h = []; if (f.hairS) { f.hairS.step(r, dt, f.nape, wind); f.hairS.bones(r, h); } if (f.dangle) { f.dangle.step(r, dt, null, wind); f.dangle.bones(r, []).forEach((b, i) => { h[r.extra - r.n + i] = b; }); } }
+      f.all.update(); f.low.update(); f.nape.update(); if (f.shoulders) f.shoulders.update(); let h = null; const first = this.first; if (f.hairS || f.dangle) { h = []; if (f.hairS) { f.hairS.step(r, dt, f.nape, wind); f.hairS.bones(r, h); } if (f.dangle) { f.dangle.step(r, dt, null, wind); f.dangle.bones(r, []).forEach((b, i) => { h[r.extra - r.n + i] = b; }); } }
     if (S.act || S.props) { h ||= []; h[r.extra - r.n + 2] = { w: [0, 0, 0, 1], x: [0, S.act?.prop.point && f.actor.cy && S.act.flies ? f.actor.cy : 0, 0], j: [0, 0, 0] }; if (S.props) S.props(f, sig, dt, h, this); } if (S.feathers) drag(f, r, dt);
-      f.bones = r.matrices(h); { const c = r.stage(V.add(r.X[0], [0, -0.02, 0])); f.ball = [...c, (S.reach || 1.45) * r.place.s]; }
+      f.bones = r.matrices(h); if (f.mane) f.mane.step(r, dt, wind); { const c = r.stage(V.add(r.X[0], [0, -0.02, 0])); f.ball = [...c, (S.reach || 1.45) * r.place.s]; }
       for (const c of f.cloths) { const at = (p) => (p.on ? sewn(p, r) : posed(r, p)), mid = r.stage(r.X[0]); c.sim.hold(at); if (c.sim.fresh) { c.sim.drape(mid); const p0 = f[c.body || 'low']; p0.p.set(p0.c); if (p0.was !== undefined) p0.was = p0.yaw; for (let i = 0; i < (f.warm || 30); i++) { c.sim.hold(at); c.sim.step(1 / 60, p0, floor, wind); } } c.sim.step(dt, f[c.body || 'low'], floor, c.wind ? c.wind(sig, f) : wind); }
       void first; this.expression(f, sig, dt, S);
   }
@@ -134,9 +134,23 @@ export class Troupe {
   }
 
   /** Where they stand on the stage and which way they turn. */
+  /**
+   * The studio had walls on every side and this room has one crowd. When a phrase turns
+   * them away, they pivot back on the foot that carries them. A real spin is left alone.
+   */
+  steer(f, r, dt, S) {
+    if (S.path || S.scroll || this.couple() || S.turns || !(dt > 0) || dt > 0.2) return; const q = Q.rot(r.W[0], [0, 0, 1]); let h = Math.atan2(q[0], q[2]); if (f.hipY === undefined) { f.hipY = h; f.hipV = 0; f.steers = 0; f.shift = [0, 0]; }
+    h = f.hipY + Math.atan2(Math.sin(h - f.hipY), Math.cos(h - f.hipY)); f.hipV = damp(f.hipV, (h - f.hipY) / dt, 6, dt); f.hipY = h; const y = h + (f.turn || 0) + f.steers, off = Math.atan2(Math.sin(y), Math.cos(y)), a = Math.abs(off), quick = Math.abs(f.hipV + (f.steerV || 0));
+    const want = a < 0.3 ? 0 : -Math.sign(off) * Math.min(2.4, (a - 0.3) * 2.1) * (1 - smoothstep(4.5, 7, quick)); f.steerV = damp(f.steerV || 0, want, 7, dt); const d = f.steerV * dt; if (Math.abs(d) > 1e-6) { const fl = r.X[r.i('foot.L')], fr = r.X[r.i('foot.R')], low = fl[1] < fr[1] ? fl : fr, s = r.place.s, w = f.steers + (f.turn || 0), at = (k) => [low[0] * s * Math.cos(k) + low[2] * s * Math.sin(k), -low[0] * s * Math.sin(k) + low[2] * s * Math.cos(k)], o = at(w), n = at(w + d); f.shift[0] += o[0] - n[0]; f.shift[1] += o[1] - n[1]; f.steers += d; }
+    f.shift[0] = damp(clamp(f.shift[0], -0.35, 0.35), 0, 0.7, dt); f.shift[1] = damp(clamp(f.shift[1], -0.35, 0.35), 0, 0.7, dt);
+  }
+
+  couple() { return (this.pairs ??= this.figs.some((f) => f.partner !== undefined)); }
+
   stand(f, r, sig, dt, S, g, floor, opt) {
+    this.steer(f, r, dt, S); const st = f.steers || 0, sh = f.shift || [0, 0];
     const P = S.path ? S.path(sig, f, this, g) : { x: 0, z: 0, yaw: 0 }; let sp = 0; if (S.spins) { const k = S.spins(sig, f); f.spinV = damp(f.spinV, k, k > f.spinV ? 5 : 2.2, dt); f.spin += f.spinV * dt; if (Math.abs(k) < 0.01) { const near = Math.round(f.spin / TAU) * TAU; f.spin = damp(f.spin, near, 2.5, dt); } sp = f.spin; }
-    const wide = opt.wide || 1.6, k = opt.squeeze || 1; f.yawNow = (P.yaw || 0) + sp + (f.turn || 0); r.place.yaw = f.yawNow; r.place.p = [(f.home[0] + (P.x || 0)) * k * Math.min(1, wide / 1.5) + (opt.x || 0), floor, (f.home[1] + (P.z || 0)) * k + (opt.z || 0)];
+    const wide = opt.wide || 1.6, k = opt.squeeze || 1; f.yawNow = (P.yaw || 0) + sp + (f.turn || 0) + st; r.place.yaw = f.yawNow; r.place.p = [(f.home[0] + (P.x || 0)) * k * Math.min(1, wide / 1.5) + (opt.x || 0) + sh[0], floor, (f.home[1] + (P.z || 0)) * k + (opt.z || 0) + sh[1]];
   }
 
   expression(f, sig, dt, S) {

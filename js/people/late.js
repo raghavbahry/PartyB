@@ -10,33 +10,34 @@ import { cloth, skirt, slots } from './wardrobe.js';
 
 const pump = (t) => [1, t.J[t.ix['foot.L']][2] - 0.055, 0, 0], boots = (from) => [2, from, 0, 0];
 const WHO = [['lena', 'olive'], ['zuri', 'deep'], ['mira', 'wheat'], ['asha', 'honey']], AUBURN = [0.1, 0.04, 0.016, 1], BLONDE = [0.3, 0.17, 0.07, 1];
+const MANE = { lena: 'waves', zuri: 'curls', mira: 'sleek', asha: 'waves' };
 const PAIRS = [[C.crimson, C.black], [C.violet, C.gold], [C.teal, C.silver], [C.magenta, C.gold], [C.black, C.silver], [C.wine, C.gold]];
 const face = { dangle: true, kohl: 1, lips: 1, lip: [0.42, 0.008, 0.03], glow: 1 };
 /** Slow hips for whoever has both feet on the floor. */
-const sway = (a = 1) => (sig, f, e) => { const b = sig.beat - (f.lag || 0); return { roll: 0.1 * a * S(PI * b * 0.5), x: 0.03 * a * S(PI * b * 0.5), yaw: 0.09 * a * S(PI * b * 0.25), pitch: 0.05 * a * S(PI * b * 0.5 + 1), chest: [0.08 * a * S(PI * b * 0.5 - 0.7), 0, 0], y: -0.012 * e }; };
+const sway = (a = 1) => (sig, f, e) => { const b = sig.beat - (f.lag || 0); return { roll: 0.13 * a * S(PI * b * 0.5), x: 0.038 * a * S(PI * b * 0.5), yaw: 0.09 * a * S(PI * b * 0.25), pitch: 0.05 * a * S(PI * b * 0.5 + 1), chest: [0.08 * a * S(PI * b * 0.5 - 0.7), 0, 0], y: -0.012 * e - 0.03 * e * (0.5 + 0.5 * Math.cos(TAU * b)) * (sig.state === 'break' ? 0.4 : 1) }; };
 /** Hips that hit: out on the beat, round on the bar. */
-const snapHips = (a = 1) => (sig, f, e) => { const b = sig.beat - (f.lag || 0), h = Math.pow(Math.max(0, Math.cos(PI * (b - Math.floor(b)))), 2), s = Math.floor(b) % 2 ? 1 : -1, roll = between(b, 12, 16) ? S(PI * b) : 0; return { roll: a * (0.12 * s * h * e + 0.05 * roll), x: a * (0.035 * s * h + 0.02 * roll), yaw: 0.1 * a * S(PI * b * 0.5), pitch: 0.07 * a * roll, y: -0.02 * e * h, chest: [0.1 * a * S(PI * b * 0.5), 0, 0] }; };
+const snapHips = (a = 1) => (sig, f, e) => { const b = sig.beat - (f.lag || 0), h = Math.pow(0.5 + 0.5 * Math.cos(TAU * b), 2.2), s = Math.round(b) % 2 ? 1 : -1, roll = between(b, 12, 16) ? S(PI * b) : 0; return { roll: a * (0.12 * s * h * e + 0.05 * roll), x: a * (0.035 * s * h + 0.02 * roll), yaw: 0.1 * a * S(PI * b * 0.5), pitch: 0.07 * a * roll, y: -0.02 * e * h, chest: [0.1 * a * S(PI * b * 0.5), 0, 0] }; };
 
 export const LATE = {
   chrome: { // one pole, one lamp, one very strong woman
     set: 15, takes: [], act: POLE_ACT, scale: 0.78, reach: 2.7, tempo: 1, phrase: 8, gaze: 0.75, smile: 0.25, lids: 0.18, wind: 0.2, haze: 0.55, ripple: 0.3, layers: { hips: sway(1) },
-    look: (R) => ({ kit: Math.floor(R() * 3), silk: pick(R, [C.crimson, C.black, C.violet, C.wine, C.teal]) }),
-    cast: (R, L) => { const [who, tone] = pick(R, WHO); return [{ ...face, who, tone, silk: [L.silk], heels: 0.55, hair: 'hair_long', hairC: who === 'lena' ? AUBURN : undefined, home: [0, 0], wear: wearPole }]; },
+    look: (R) => ({ kit: Math.floor(R() * 4), silk: pick(R, [C.crimson, C.black, C.violet, C.gold, C.teal]) }),
+    cast: (R, L) => { const [who, tone] = pick(R, WHO); return [{ ...face, who, tone, silk: [L.silk], heels: 0.55, hair: 'hair_long', cut: pick(R, [MANE[who], 'pony']), hairC: who === 'lena' ? AUBURN : undefined, home: [0, 0], wear: wearPole }]; },
   },
   twins: { // two poles, one routine, mirrored to the finger
     set: 15, takes: [], act: POLE_ACT, scale: 0.72, reach: 2.7, tempo: 1, phrase: 8, unison: true, gaze: 0.75, smile: 0.25, lids: 0.18, wind: 0.2, haze: 0.55, ripple: 0.3, layers: { hips: sway(1) },
-    look: (R) => ({ kit: Math.floor(R() * 3), silk: pick(R, [C.crimson, C.black, C.violet, C.teal, C.magenta]) }),
-    cast: (R, L) => { const p = pick(R, [[0, 1], [2, 3], [1, 2]]); return p.map((i, k) => ({ ...face, who: WHO[i][0], tone: WHO[i][1], silk: [L.silk], heels: 0.55, hair: 'hair_long', hairC: WHO[i][0] === 'lena' ? AUBURN : undefined, flip: k === 1, home: [k ? 0.98 : -0.98, 0], lag: 0, wear: wearPole })); },
+    look: (R) => ({ kit: Math.floor(R() * 4), silk: pick(R, [C.crimson, C.black, C.violet, C.teal, C.magenta]) }),
+    cast: (R, L) => { const p = pick(R, [[0, 1], [2, 3], [1, 2]]); return p.map((i, k) => ({ ...face, who: WHO[i][0], tone: WHO[i][1], silk: [L.silk], heels: 0.55, hair: 'hair_long', cut: MANE[WHO[i][0]], hairC: WHO[i][0] === 'lena' ? AUBURN : undefined, flip: k === 1, home: [k ? 0.98 : -0.98, 0], lag: 0, wear: wearPole })); },
   },
   halo: { // a ring of light that flies
     set: 16, takes: [], act: HOOP_ACT, scale: 0.8, reach: 2.2, tempo: 1, phrase: 8, gaze: 0.5, smile: 0.2, lids: 0.2, wind: 0.4, haze: 0.45, ripple: 0.4,
     look: (R) => ({ silk: pick(R, [C.black, C.violet, C.midnight, C.crimson, C.teal]) }),
-    cast: (R, L) => { const [who, tone] = pick(R, WHO); return [{ ...face, who, tone, silk: [L.silk], hair: 'hair_long', hairC: who === 'lena' ? BLONDE : undefined, flip: R() < 0.5, home: [0, 0], wear: wearHalo }]; },
+    cast: (R, L) => { const [who, tone] = pick(R, WHO); return [{ ...face, who, tone, silk: [L.silk], hair: 'hair_long', cut: MANE[who], hairC: who === 'lena' ? BLONDE : undefined, flip: R() < 0.5, home: [0, 0], wear: wearHalo }]; },
   },
   aerial: { // two lengths of silk under the big top
     set: 23, takes: [], act: SILK_ACT, scale: 0.78, reach: 3.4, tempo: 1, phrase: 8, gaze: 0.45, smile: 0.25, lids: 0.18, wind: 0.5, ripple: 0.4,
     look: (R) => ({ silk: pick(R, [[C.crimson, C.gold], [C.magenta, C.gold], [C.violet, C.silver], [C.ivory, C.gold], [C.teal, C.gold]]) }),
-    cast: (R, L) => { const [who, tone] = pick(R, WHO); return [{ ...face, who, tone, silk: L.silk, hair: who === 'zuri' ? 'hair_afro' : 'hair_bun', flip: R() < 0.5, home: [0, 0], wear: wearAerial }]; },
+    cast: (R, L) => { const [who, tone] = pick(R, WHO); return [{ ...face, who, tone, silk: L.silk, hair: who === 'zuri' ? 'hair_afro' : 'hair_long', cut: who === 'zuri' ? undefined : 'pony', flip: R() < 0.5, home: [0, 0], wear: wearAerial }]; },
   },
   plumes: { // burlesque, the old way: two fans, a corset, all the time in the world
     set: 17, takes: [], act: FAN_ACT, feathers: true, scale: 0.77, reach: 1.8, tempo: 1, phrase: 8, gaze: 0.85, smile: 0.55, joy: 0.1, lids: 0.2, wind: 0.2, layers: { hips: sway(1.3), shrug: (sig, f, s, e) => 0.1 * e * Math.max(0, S(PI * sig.beat + (s === 'L' ? 0 : PI))) }, petals: 'rose',
@@ -57,7 +58,7 @@ export const LATE = {
     set: 18, scale: 0.9, tempo: 1, snap: 0.5, phrase: 8, takes: list('club1', 'club2', 'salsaF1', 'salsaF3', 'salsaF8', 'salsaF13', 'lambada', 'bharat14', 'bharat12'), unison: true, travel: 0.5, gaze: 0.85, smile: 0.12, lids: 0.2, wind: 0.3, shapes: [['soft', 'soft'], ['splay', 'soft'], ['ballet', 'ballet'], ['fist', 'fist']], handEvery: 4, melt: 1.25,
     layers: { hips: snapHips(1.25), shrug: (sig, f, s, e) => 0.12 * e * S(TAU * sig.beat * 0.5) },
     look: (R) => ({ silk: pick(R, [[C.black, C.silver], [C.crimson, C.black], [C.violet, C.silver], [C.magenta, C.black]]) }),
-    cast: (R, L) => ['zuri', 'lena', 'mira', 'asha'].slice(0, R() < 0.3 ? 3 : 4).map((who, k, a) => ({ ...face, who, tone: ['deep', 'olive', 'wheat', 'honey'][k], silk: L.silk, kit: k, size: k ? 0.93 : 1, heels: 0.55, hair: ['hair_long', 'hair_bob', 'hair_long', 'hair_bun'][k], hairC: k === 1 ? BLONDE : undefined, home: a.length === 3 ? [[0, 0.28], [-0.95, -0.2], [0.95, -0.2]][k] : [[-0.42, 0.25], [0.42, 0.25], [-1.22, -0.25], [1.22, -0.25]][k], lag: 0, wear: wearHeels })),
+    cast: (R, L) => ['zuri', 'lena', 'mira', 'asha'].slice(0, R() < 0.3 ? 3 : 4).map((who, k, a) => ({ ...face, who, tone: ['deep', 'olive', 'wheat', 'honey'][k], silk: L.silk, kit: k, size: k ? 0.93 : 1, heels: 0.55, hair: 'hair_long', cut: ['curls', 'pony', 'sleek', 'pony'][k], hairC: k === 1 ? BLONDE : undefined, home: a.length === 3 ? [[0, 0.28], [-0.95, -0.2], [0.95, -0.2]][k] : [[-0.42, 0.25], [0.42, 0.25], [-1.22, -0.25], [1.22, -0.25]][k], lag: 0, wear: wearHeels })),
   },
   fuego: { // fire on chains, on a beach, at the end of the night
     set: 19, tempo: 0.8, snap: 0.25, phrase: 8, takes: list('lambada', 'bharat16', 'bharat9', 'salsaF5', 'modern12', 'bharat13'), travel: 0.5, gaze: 0.5, smile: 0.15, lids: 0.18, wind: 0.5, shapes: [['fist', 'fist']], handEvery: 16, melt: 1.8, petals: 'ember', fire: true, feathers: true,
@@ -104,48 +105,53 @@ function chair(J, base) {
 // -------------------------------------------------------------------- wardrobes
 const gloss = (c, r = 0.13) => cloth('leather', c, V.add(V.mul(c, 1.5), [0.03, 0.02, 0.03]), { rough: r }), silver = () => cloth('leather', C.silver, C.silver, { rough: 0.24, metal: 0.75 }), black = (r = 0.1) => cloth('leather', C.black, C.black, { rough: r });
 
-/** Three ways to dress for the pole: laced, crystal, latex. */
+const lace = (a, b = C.black) => cloth('lace', a, b, { rough: 0.3 }), crystal = (a) => cloth('crystal', V.mul(a, 0.55), C.silver, { size: 15 }), liquid = (a, b = V.add(V.mul(a, 1.7), [0.05, 0.04, 0.05])) => cloth('liquid', a, b, { rough: 0.24 }), spark = (a, b) => cloth('sequin', V.mul(a, 0.7), b, { size: 18 });
+/** A square of chiffon knotted at one hip. */
+const wrapped = (t, scale, o = {}) => skirt(t, { waist: 0.215, drop: 0.4, hem: 1.7, cols: 40, rows: 11, pleats: 9, depth: 0.011, slot: 2, sheer: 0.55, scale, border: 0, slit: 1.1, gather: 1.08, weight: 0.55, air: 0.75, volume: 0.15, wrap: 0.35, ...o });
+
+/** Four ways to dress for the pole: laced, crystal, liquid metal, and lace with a chain. */
 function wearPole(t, J, { base, look, k }) {
-  const a = look.silk, kit = look.kit; void k; pole(J, base);
-  if (kit === 0) { J.drop({ base, kind: 3, len: 8 }).choker({ kind: 3 }).heel({ pitch: 0.55 }); return { outfit: cut.gloves({ ...cut.corset(), ...cut.briefs(0.33), botB: pump(t), hose: [2, 0.33, 0, 0], fab: slots(cloth('corset', a, C.black, { rough: 0.3 }), cloth('silk', V.mul(a, 0.7), a, { rough: 0.32 }), cloth('silk', C.black, V.mul(a, 0.5), { rough: 0.3 }), black()) }, 0.46) }; }
-  if (kit === 1) { J.hoops({ base, r: 0.028, kind: 3 }).choker({ kind: 3, rows: 3 }).belt({ y: 0.225, rows: 1, r: 0.0045, kinds: [3], hang: 1 }).bangles({ n: 3, from: 0.84, kinds: [3] }).heel({ pitch: 0.55 }); const g = V.mul(a, 0.5); return { outfit: { ...cut.band(), ...cut.briefs(0.235), botB: boots(0.5), fab: slots(cloth('crystal', g, C.silver, { size: 15 }), cloth('crystal', g, C.silver, { size: 15 }), cloth('plain', C.black), silver()) } }; }
-  J.drop({ base, kind: 0, len: 7 }).belt({ y: 0.42, rows: 2, r: 0.004, kinds: [0] }).heel({ pitch: 0.55 }); return { outfit: cut.gloves({ ...cut.body(), ...cut.briefs(0.34, 0.085), botB: boots(0.36), fab: slots(gloss(a), gloss(a), gloss(a, 0.16), black()) }, 0.42) };
+  const a = look.silk, kit = look.kit, m = a === C.black || a === C.teal ? 3 : 0; void k; pole(J, base);
+  if (kit === 0) { J.drop({ base, kind: 3, len: 8 }).choker({ kind: 3 }).heel({ pitch: 0.55 }); return { outfit: cut.gloves({ ...cut.corset(0.33, 0.755, 0.7, 0.13), ...cut.tiny(0.19), botB: pump(t), hose: [2, 0.33, 0, 0], fab: slots(lace(a), liquid(V.mul(a, 0.8)), cloth('silk', C.black, V.mul(a, 0.5), { rough: 0.3 }), black()) }, 0.46) }; }
+  if (kit === 1) { J.hoops({ base, r: 0.028, kind: 3 }).choker({ kind: 3, rows: 3 }).chain({ kind: 3 }).bows({ kind: 3 }).bangles({ n: 3, from: 0.84, kinds: [3] }).heel({ pitch: 0.55 }); return { outfit: { ...cut.bikini(1), ...cut.tiny(), botB: boots(0.5), fab: slots(crystal(a), crystal(a), cloth('plain', C.black), silver()) } }; }
+  if (kit === 2) { J.drop({ base, kind: m, len: 7 }).chain({ kind: m, y: 0.45, drop: 0.09 }).bows({ kind: m }).heel({ pitch: 0.55 }); return { outfit: cut.gloves({ ...cut.bikini(2, 0.106), ...cut.tiny(), botB: boots(0.36), fab: slots(liquid(a), liquid(a), liquid(a), black()) }, 0.42) }; }
+  J.hoops({ base, r: 0.03, kind: m }).choker({ kind: m, rows: 2 }).chain({ kind: m }).bows({ kind: m }).bangles({ n: 4, from: 0.82, kinds: [m] }).anklet({ kind: m }); return { outfit: { ...cut.bikini(1, 0.108), ...cut.tiny(0.165, 0.118), hose: [0, 0, 0, 0], fab: slots(spark(a, m ? C.silver : C.gold), spark(a, m ? C.silver : C.gold)) } };
 }
 function wearHalo(t, J, { base, look, R }) {
   const a = look.silk; J.add('hoop', [0, 0, 0], { up: [0, 0, 1], fwd: [0, 1, 0], s: RING, bone: base + 2, kind: 17 }).add('pole', [0, RING, 0], { s: [0.006, 4, 0.006], bone: base + 2, kind: 3 }).add('bead', [0, RING + 0.012, 0], { s: 0.022, bone: base + 2, kind: 3 });
-  J.drop({ base, kind: 3, len: 8 }).bangles({ n: 3, from: 0.84, kinds: [3] }).anklet({ kind: 3 }); const two = R() < 0.5; if (two) J.belt({ y: 0.225, rows: 1, r: 0.0045, kinds: [3], hang: 1 }); const f = cloth('crystal', V.mul(a, 0.6), C.silver, { size: 15 });
-  return { outfit: two ? { ...cut.band(), ...cut.briefs(0.235), hose: [0, 0, 0, 0], fab: slots(f, f) } : { ...cut.body(0.755, 0.45), ...cut.briefs(0.34, 0.085), hose: [1, 0.02, 0, 0], fab: slots(f, f) } };
+  J.drop({ base, kind: 3, len: 8 }).bangles({ n: 3, from: 0.84, kinds: [3] }).anklet({ kind: 3 }).chain({ kind: 3, y: 0.43, drop: 0.07 }).bows({ kind: 3 }); const two = R() < 0.5;
+  return { outfit: two ? { ...cut.bikini(1), ...cut.tiny(), hose: [0, 0, 0, 0], fab: slots(crystal(a), crystal(a)) } : { ...cut.bikini(2, 0.106), ...cut.tiny(0.18), hose: [1, 0.02, 0, 0], fab: slots(liquid(a), liquid(a)) } };
 }
 function wearAerial(t, J, { base, look, scale, R }) {
-  const [a, b] = look.silk; J.drop({ base, kind: b === C.silver ? 3 : 0, len: 6 }).anklet({}).bangles({ n: 2, from: 0.86, kinds: [b === C.silver ? 3 : 0] }).belt({ y: 0.4, rows: 1, r: 0.004, kinds: [b === C.silver ? 3 : 0] }); const dark = V.mul(a, 0.55), two = R() < 0.4;
-  return { outfit: { ...(two ? cut.band(0.62) : cut.body(0.755, 0.45)), ...cut.briefs(two ? 0.25 : 0.34, 0.08), fab: slots(cloth('sequin', dark, b, { size: 18 }), cloth('sequin', dark, b, { size: 18 }), cloth('silk', a, V.mul(a, 1.6), { rough: 0.4, sheen: 0.8 })) }, cloths: drops(SILKS, scale) };
+  const [a, b] = look.silk, m = b === C.silver ? 3 : 0; J.drop({ base, kind: m, len: 6 }).anklet({ kind: m }).bangles({ n: 2, from: 0.86, kinds: [m] }).chain({ kind: m, y: 0.42 }).bows({ kind: m }); const two = R() < 0.5;
+  return { outfit: { ...cut.bikini(two ? 1 : 2, 0.11), ...cut.tiny(0.18), fab: slots(two ? spark(a, b) : crystal(a), two ? spark(a, b) : crystal(a), cloth('silk', a, V.mul(a, 1.6), { rough: 0.4, sheen: 0.8 })) }, cloths: drops(SILKS, scale) };
 }
 function wearPlumes(t, J, { base, look }) {
   const [a, b] = look.silk; J.drop({ base, kind: 2, len: 6 }).necklace({ y: 1.01, drop: 0.03, width: 2.2, n: 54, r: 0.0042, kinds: [2] }).necklace({ y: 1.0, drop: 0.06, width: 1.9, n: 54, r: 0.0042, kinds: [2] }).heel({ pitch: 0.55 }).fans({}); const L = t.lobe('L'); J.feathers({ at: V.add(L, [-0.004, 0.06, -0.03]), axis: [0.5, 0.9, -0.25], face: [0.8, -0.2, 0.55], n: 3, spread: 0.35, len: 0.2, bone: 'head', trail: 3 }); J.rose({ at: V.add(L, [0.002, 0.058, -0.02]), n: 1 });
-  return { outfit: cut.gloves({ ...cut.corset(0.27, 0.755, 0.69, 0.15), ...cut.briefs(0.33), botB: pump(t), hose: [look.silk[0] === C.ivory ? 1 : 2, look.silk[0] === C.ivory ? 0.02 : 0.33, 0, 0], fab: slots(cloth('corset', a, b, { rough: 0.32 }), cloth('silk', V.mul(a, 0.8), b, { rough: 0.32 }), cloth('silk', V.add(V.mul(b, 0.85), [0.02, 0.02, 0.02]), a, { rough: 0.34 }), black()) }, 0.44, 1) };
+  return { outfit: cut.gloves({ ...cut.corset(0.32, 0.755, 0.69, 0.15), ...cut.tiny(0.19), botB: pump(t), hose: [look.silk[0] === C.ivory ? 1 : 2, look.silk[0] === C.ivory ? 0.02 : 0.33, 0, 0], fab: slots(lace(a, b), cloth('silk', V.mul(a, 0.8), b, { rough: 0.32 }), cloth('silk', V.add(V.mul(b, 0.85), [0.02, 0.02, 0.02]), a, { rough: 0.34 }), black()) }, 0.44, 1) };
 }
 function wearRevue(t, J, { base, look }) {
   const [a, b] = look.silk, head = t.J[t.ix.head], e = t.J[t.ix['eye.L']]; J.drop({ base, kind: 3, len: 7 }).choker({ kind: 3, rows: 4 }).belt({ y: 0.235, rows: 3, r: 0.0055, kinds: [3, 3, 1], hang: 2 }).bangles({ n: 6, from: 0.78, kinds: [3] }).heel({ pitch: 0.5 });
   const top = [0, e[1] + 0.085, head[2] + 0.02]; J.feathers({ at: top, axis: [0, 1, -0.16], face: [0, 0.16, 1], n: 9, spread: 1.15, len: 0.4, bone: 'head', trail: 3 }); J.feathers({ at: V.add(top, [0, 0, -0.02]), axis: [0, 1, -0.3], face: [0, 0.3, 1], n: 8, spread: 0.95, len: 0.46, bone: 'head', trail: 3, kind: 13 });
   for (let i = 0; i < 17; i++) { const u = (i / 16) * 2 - 1, p = t.face(u * 0.058, e[1] + 0.052 - 0.014 * u * u); J.add('bead', V.add(p, [0, 0, 0.004]), { s: 0.0052, kind: 3 }); J.add('petal', V.add(p, [0, 0.018 + 0.012 * (1 - Math.abs(u)), 0.002]), { up: [u * 0.5, 1, -0.1], s: [0.006, 0.015 + 0.011 * (1 - Math.abs(u)), 0.004], kind: i % 2 ? 3 : 1 }); }
   const w = t.around(t.y(0.24), PI); J.feathers({ at: V.add(w.p, [0, 0, -0.01]), axis: [0, 0.75, -0.6], face: [0, 0.6, 0.75], n: 11, spread: 1.7, len: 0.5, bone: 'root', trail: 3 });
-  const g = cloth('crystal', V.mul(a, 0.7), C.silver, { size: 16 }); return { outfit: cut.gloves({ ...cut.band(0.615, 0.752, 0.67, 0.009), ...cut.briefs(0.245), botB: pump(t), hose: [1, 0.02, 0, 0], fab: slots(g, g, cloth('silk', b, a, { rough: 0.36 }), silver()) }, 0.5) };
+  const g = cloth('crystal', V.mul(a, 0.7), C.silver, { size: 16 }); return { outfit: cut.gloves({ ...cut.bikini(2, 0.112), ...cut.tiny(0.185, 0.108), botB: pump(t), hose: [1, 0.02, 0, 0], fab: slots(g, g, cloth('silk', b, a, { rough: 0.36 }), silver()) }, 0.5) };
 }
 function wearCabaret(t, J, { base, look }) {
   const [a, b] = look.silk; chair(J, base); J.tophat({}).drop({ base, kind: 3, len: 5 }).choker({ kind: 1, rows: 2 }).heel({ pitch: 0.55 });
-  return { outfit: cut.gloves({ ...cut.corset(0.26, 0.755, 0.69, 0.15), ...cut.briefs(0.33, 0.07), botB: pump(t), hose: [1, 0.02, 0, 0], fab: slots(cloth('corset', a, b, { rough: 0.34 }), cloth('velvet', V.mul(a, 0.8), b), cloth('silk', C.black, V.mul(b, 0.4), { rough: 0.3 }), black()) }, 0.44) };
+  return { outfit: cut.gloves({ ...cut.corset(0.32, 0.755, 0.69, 0.15), ...cut.tiny(0.19), botB: pump(t), hose: [1, 0.02, 0, 0], fab: slots(lace(a, b), cloth('silk', V.mul(a, 0.9), b, { rough: 0.3 }), cloth('silk', C.black, V.mul(b, 0.4), { rough: 0.3 }), black()) }, 0.44) };
 }
 function wearHeels(t, J, { base, look, k }) {
   const [a, b] = look.silk, m = b === C.silver ? 3 : 7; J.heel({ pitch: 0.55 });
-  if (k === 0) { J.hoops({ base, r: 0.03, kind: 3 }).choker({ kind: m }); return { outfit: { ...cut.corset(0.3), ...cut.tights(0.24, 0.35, 0.004), botB: boots(0.4), fab: slots(cloth('corset', a, b, { rough: 0.22 }), gloss(a, 0.2), cloth('plain', C.black), black()) } }; }
-  if (k === 1) { J.drop({ base, kind: 3, len: 9 }).belt({ y: 0.34, rows: 2, r: 0.0045, kinds: [3], hang: 1 }); return { outfit: { ...cut.band(0.6), ...cut.tights(1.02, 0.34, 0.003), botB: pump(t), fab: slots(cloth('crystal', V.mul(a, 0.6), C.silver, { size: 15 }), gloss(a, 0.17), cloth('plain', C.black), silver()) } }; }
-  if (k === 2) { J.hoops({ base, r: 0.026, kind: 3 }).bangles({ n: 4, from: 0.82, kinds: [3] }); return { outfit: { ...cut.body(), ...cut.briefs(0.34, 0.085), hose: [1, 0.02, 0, 0], botB: boots(0.62), fab: slots(gloss(a), gloss(a), cloth('plain', C.black), black()) } }; }
-  J.drop({ base, kind: 3, len: 7 }).choker({ kind: 3, rows: 3 }); return { outfit: cut.gloves({ ...cut.band(0.61), ...cut.tights(0.2, 0.4, 0.004), botB: boots(0.34), fab: slots(cloth('sequin', V.mul(a, 0.8), b, { size: 18 }), cloth('sequin', V.mul(a, 0.8), b, { size: 18 }), gloss(a, 0.16), black()) }, 0.48) };
+  if (k === 0) { J.hoops({ base, r: 0.03, kind: 3 }).choker({ kind: m }); return { outfit: { ...cut.corset(0.34), ...cut.tiny(0.19), hose: [1, 0.02, 0, 0], botB: boots(0.4), fab: slots(lace(a, b), liquid(a), cloth('plain', C.black), black()) } }; }
+  if (k === 1) { J.drop({ base, kind: 3, len: 9 }).chain({ kind: 3 }).bows({ kind: 3 }); return { outfit: { ...cut.bikini(1), ...cut.tiny(), botB: boots(0.55), fab: slots(crystal(a), crystal(a), cloth('plain', C.black), silver()) } }; }
+  if (k === 2) { J.hoops({ base, r: 0.026, kind: 3 }).bangles({ n: 4, from: 0.82, kinds: [3] }).chain({ kind: 3, y: 0.45, drop: 0.08 }).bows({ kind: 3 }); return { outfit: { ...cut.bikini(2, 0.106), ...cut.tiny(), hose: [1, 0.02, 0, 0], botB: boots(0.62), fab: slots(liquid(a), liquid(a), cloth('plain', C.black), black()) } }; }
+  J.drop({ base, kind: 3, len: 7 }).choker({ kind: 3, rows: 3 }).chain({ kind: 3 }).bows({ kind: 3 }); return { outfit: cut.gloves({ ...cut.bikini(1, 0.11), ...cut.tiny(), botB: boots(0.34), fab: slots(spark(a, b), spark(a, b), gloss(a, 0.16), black()) }, 0.48) };
 }
 function wearFire(t, J, { base, look, scale }) {
   const [a, b] = look.silk; J.hoops({ base, r: 0.026 }).armlet({}).bangles({ n: 6, from: 0.76, kinds: [0] }).anklet({}).ghungroo({ rows: 2, n: 14 }).belt({ y: 0.25, rows: 2, r: 0.0055, kinds: [0], hang: 3, coin: true }).necklace({ y: 1.0, drop: 0.07, width: 1.9, n: 40, r: 0.0045, kinds: [0], pend: { every: 2, s: 0.012, shape: 'coin' } });
   for (let n = 0; n < 2; n++) { const c = base + 3 + n; for (let i = 0; i < 13; i++) J.add('ring', [0, -0.03 - i * 0.034, 0], { up: i % 2 ? [1, 0, 0] : [0, 0, 1], s: [0.0085, 0.011, 0.0115], bone: c, kind: 3 }); J.add('bead', [0, -0.5, 0], { s: 0.034, bone: c, kind: 7 }); J.add('flame', [0, -0.5, 0], { s: 0.125, bone: c, kind: 14, trail: n + 1, age: 0.2 }).add('flame', [0.02, -0.5, 0.015], { s: 0.095, bone: c, kind: 14, trail: n + 1, age: 0.6 }); for (let i = 0; i < LINKS; i++) J.add('flame', [0, 0, 0], { s: 0.1 * (1 - i / (LINKS + 1.5)), bone: base + 5 + n * LINKS + i, kind: 15, trail: n + 1, age: (i + 1) / LINKS }); }
-  return { outfit: { ...cut.band(0.615, 0.75, 0.67, 0.0075), ...cut.briefs(0.25, 0.06), fab: slots(cloth('sequin', a, b, { size: 17 }), cloth('sequin', a, b, { size: 17 }), cloth('sheer', a, b, { size: 12, work: 1.1, rough: 0.3 })) }, cloths: [skirt(t, { waist: 0.24, drop: 0.72, hem: 2.6, cols: 48, rows: 13, pleats: 16, depth: 0.015, slot: 2, sheer: 0.36, scale, border: 1.3, slit: 0.7, gather: 1.2, weight: 0.8, wrap: 0.2 })] };
+  return { outfit: { ...cut.bikini(1, 0.112), ...cut.tiny(0.19), fab: slots(cloth('sequin', a, b, { size: 17 }), cloth('sequin', a, b, { size: 17 }), cloth('sheer', a, b, { size: 12, work: 1.1, rough: 0.3 })) }, cloths: [skirt(t, { waist: 0.24, drop: 0.72, hem: 2.6, cols: 48, rows: 13, pleats: 16, depth: 0.015, slot: 2, sheer: 0.36, scale, border: 1.3, slit: 0.7, gather: 1.2, weight: 0.8, wrap: 0.2 })] };
 }
 function wearMasque(t, J, { base, scale, look, k }) {
   const [a, b] = k === 1 ? [C.crimson, look.silk[1]] : look.silk, m = b === C.silver ? 3 : 0; J.drop({ base, kind: m, len: 9 }).necklace({ y: 1.0, drop: 0.05, width: 2.1, n: 46, r: 0.0046, kinds: [m, m, 1], pend: { every: 5, s: 0.012, kind: 1 } }).heel({ pitch: 0.5 }); const e = t.J[t.ix['eye.L']], p = [0.07, e[1] + 0.03, t.J[t.ix.head][2] + 0.07]; J.feathers({ at: p, axis: [0.45, 1, -0.35], face: [0.7, 0, 0.75], n: 5, spread: 0.5, len: 0.27, bone: 'head', trail: 3, kind: 13 }); J.add('coin', V.add(p, [0.004, 0, 0.012]), { up: [0.6, 0.1, 0.8], s: 0.014, kind: m }).add('bead', V.add(p, [0.01, 0.001, 0.02]), { s: 0.007, kind: 1 });

@@ -32,18 +32,24 @@ export class Physics {
   }
 
   /** frames: surfaces in stage space with O, U, V, N, size and kind. */
-  setRoom(frames, floor, bounds) {
+  setRoom(frames, floor, bounds, sight = null) {
+    this.sight = sight;
     this.solids = frames.map((f, i) => ({ i, O: f.O, N: f.N, U: norm(f.U), V: norm(f.V), w: f.size[0], h: f.size[1], size: f.size, kind: f.kind || 'wall', cuts: f.surface?.cuts || [] }));
     this.blocks = this.solids.flatMap((s) => s.cuts.filter((c) => c.solid !== false).map((c) => { const deep = s.kind === 'wall' ? 0.42 : 0.3; return { s, round: c.round, hw: (c.w * s.w) / 2, hh: (c.h * s.h) / 2, hd: deep / 2, C: add(s.O, add(add(mul(s.U, (c.x + c.w / 2) * s.w), mul(s.V, (c.y + c.h / 2) * s.h)), mul(s.N, deep / 2))) }; }));
     const lo = bounds?.lo || [-1.78, -1, -0.02], hi = bounds?.hi || [1.78, 1, 0.02];
     this.floor = floor;
-    this.ground = floor ? floor.y : Math.min(lo[1], -1);
+    this.ground = floor ? floor.y : bounds ? lo[1] : -1;
     // With no floor mapped, things land on the bottom edge of the wall, just in front of it.
-    this.box = { x0: Math.min(lo[0], floor?.x0 ?? 9), x1: Math.max(hi[0], floor?.x1 ?? -9), z0: lo[2] - 0.05, z1: floor ? floor.z1 : hi[2] + 0.95, top: Math.max(hi[1], this.ground + 1.8) + 0.5 };
+    this.box = { x0: Math.min(lo[0], floor?.x0 ?? 9), x1: Math.max(hi[0], floor?.x1 ?? -9), z0: lo[2] - 0.05, z1: floor ? Math.max(floor.z1, lo[2] + 0.42) : hi[2] + Math.min(0.95, 0.8 * (hi[0] - lo[0])), top: Math.max(hi[1], this.ground + 1.8) + 0.5 };
     this.walls = this.solids.filter((s) => s.kind === 'wall'); this.levels = this.solids.filter((s) => s.kind === 'floor');
     // A wall is solid all the way up, even above the part being lit. A table's front is not.
     for (const s of this.walls) s.tall = s.O[1] > this.ground + 1.3;
     if (!this.walls.length) this.walls = this.levels; // a floor alone throws things up out of itself
+    // A corner lit eighty, ten and ten percent is mostly one wall: keep to the part of the
+    // room where things would land in the light, and make them small enough to fit in it.
+    this.most = 9; const V = sight?.volume({ ...this.box, y0: this.ground }); if (V) { const b = this.box, m = 0.16; b.x0 = Math.max(b.x0, V.x0 - m); b.x1 = Math.min(b.x1, V.x1 + m); b.z1 = Math.min(b.z1, Math.max(V.z1 + m, b.z0 + 0.45)); this.most = Math.max(0.045, 0.2 * Math.min(b.x1 - b.x0, (b.z1 - b.z0) * 1.6)); }
+    // How high can something jump at each spot before it leaves the light?
+    this.lid = null; if (sight) { const b = this.box, L = (this.lid = { nx: 14, nz: 5, y: new Float32Array(14 * 5) }); for (let j = 0; j < 5; j++) for (let i = 0; i < 14; i++) { const x = b.x0 + ((b.x1 - b.x0) * (i + 0.5)) / 14, z = b.z0 + ((b.z1 - b.z0) * (j + 0.5)) / 5; let y = 0, miss = 0; for (let h = 0.06; h < 2.6 && miss < 2; h += 0.12) { if (sight.seen([x, this.ground + h, z], 0.03)) { y = h; miss = 0; } else miss++; } L.y[j * 14 + i] = y; } }
     this.hub = [(this.box.x0 + this.box.x1) / 2, this.ground + 1.05, floor ? lerp(Math.max(floor.z0, lo[2]), floor.z1, 0.45) : hi[2] + 0.45];
   }
 
@@ -53,6 +59,8 @@ export class Physics {
     for (const s of this.levels) { const d = sub([x, s.O[1], z], s.O), a = dot(d, s.U), b = dot(d, s.V); if (a >= 0 && a <= s.w && b >= 0 && b <= s.h && s.O[1] > y) y = s.O[1]; }
     return y;
   }
+  /** Room above a spot, counting only what is lit. */
+  above(x, z) { const L = this.lid, b = this.box; if (!L) return b.top - 0.55 - this.ground; const i = clamp(Math.floor(((x - b.x0) / (b.x1 - b.x0)) * L.nx), 0, L.nx - 1), j = clamp(Math.floor(((z - b.z0) / (b.z1 - b.z0)) * L.nz), 0, L.nz - 1); return Math.max(0.12, L.y[j * L.nx + i]); }
   /** Is this spot on the ground in front of every wall? */
   clear(x, z, r) {
     const y = this.under(x, z) + r;
@@ -62,7 +70,7 @@ export class Physics {
   outside(p, r) { return this.blocks.every((k) => { const d = sub(p, k.C); return Math.hypot(Math.max(Math.abs(dot(d, k.s.U)) - k.hw, 0), Math.max(Math.abs(dot(d, k.s.V)) - k.hh, 0), Math.max(Math.abs(dot(d, k.s.N)) - k.hd, 0)) >= r; }); }
   spot(r) {
     const b = this.box, zb = this.floor ? Math.max(this.floor.z0, b.z0) : b.z0;
-    for (let k = 0; k < 24; k++) { const x = this.R.range(b.x0 + r * 1.2, b.x1 - r * 1.2), z = this.R.range(zb + r, b.z1 - r); if (this.clear(x, z, r)) return [x, z]; }
+    for (let k = 0; k < 24; k++) { const x = this.R.range(b.x0 + r * 1.2, b.x1 - r * 1.2), z = this.R.range(zb + r, b.z1 - r); if (this.clear(x, z, r) && (k > 18 || !this.lid || this.above(x, z) > 0.35 + r) && (k > 21 || !this.sight || this.sight.seen([x, this.under(x, z) + r, z], r * 0.5))) return [x, z]; }
     return [this.hub[0], Math.min(b.z1 - r, this.hub[2] + 0.2)];
   }
   support(b, n) { if (!b.box) return b.r; const X = qrot(b.q, [1, 0, 0]), Y = qrot(b.q, [0, 1, 0]), Z = qrot(b.q, [0, 0, 1]); return b.r * (Math.abs(dot(X, n)) + Math.abs(dot(Y, n)) + Math.abs(dot(Z, n))); }
@@ -87,7 +95,7 @@ export class Physics {
   }
 
   spawn(r, box, beat, spb, g) {
-    const s = this.R.pick(this.walls); if (!s) return;
+    r = Math.min(r, this.most); const s = this.bigWall(); if (!s) return;
     const up = s.kind === 'floor', b = { id: ++this.serial, r, box, q: qnorm([this.R() - 0.5, this.R() - 0.5, this.R() - 0.5, this.R() - 0.5]), w: [0, 0, 0], hue: this.R(), glow: 0, age: 0, bounces: 0, life: this.R.int(4, 11), pass: s.i, size: 1, squash: 0, sqV: 0, sqN: [0, 1, 0] };
     const pr = r * (box ? 2.3 : 1.7);
     let c;
@@ -102,9 +110,12 @@ export class Physics {
     this.bodies.push(b); this.portals.unshift({ c, r: pr, on: s.i, n: s.N, t: 0, hue: b.hue, hold: 0.55, id: b.id }); if (this.portals.length > MAX_PORTALS) this.portals.length = MAX_PORTALS;
   }
 
+  /** A wall to come out of: the more light on it, the likelier. */
+  bigWall(not = -1) { const L = this.walls.filter((s) => s.i !== not), W = L.map((s) => (this.sight?.list[s.i]?.share ?? 1) + 0.03); let x = this.R() * W.reduce((a, b) => a + b, 0); for (let i = 0; i < L.length; i++) { x -= W[i]; if (x <= 0) return L[i]; } return L[L.length - 1]; }
+
   /** Send a body from the ground into a wall: the ground jumping onto the screen. */
   leave(b, beat, spb, g) {
-    const list = this.walls.filter((s) => s.i !== b.from && s.kind !== 'floor'), s = this.R.pick(list.length ? list : this.walls); if (!s || s.kind === 'floor') return false;
+    const list = this.walls.filter((s) => s.i !== b.from && s.kind !== 'floor'), s = list.length ? (this.R() < 0.5 ? this.R.pick(list) : this.bigWall(b.from)) : this.bigWall(); if (!s || s.kind === 'floor') return false;
     const pr = b.r * (b.box ? 2.3 : 1.7); let a, h, k = 0; do { a = this.R.range(Math.min(pr, s.w / 2), Math.max(s.w - pr, s.w / 2)); h = this.R.range(s.h * 0.25, s.h * 0.6); } while (!openAt(s.cuts, s.size, a, h, pr) && ++k < 10); if (k >= 10) return false;
     const c = add(s.O, add(mul(s.U, a), mul(s.V, h)));
     if (dot(sub(b.p, s.O), s.N) < b.r) return false;
@@ -166,7 +177,7 @@ export class Physics {
   }
 
   collide(b, beat, spb, g, m) {
-    if (b.pass >= 0 && b.exit === undefined) { const s = this.solids[b.pass]; if (!s || dot(sub(b.p, s.O), s.N) > this.support(b, s.N) * 1.02) b.pass = -1; else return; }
+    if (b.pass >= 0 && b.exit === undefined) { const s = this.solids[b.pass]; const out = !s || dot(sub(b.p, s.O), s.N) > this.support(b, s.N) * 1.02; if (out || b.age > 1.6 || b.p[1] < this.under(b.p[0], b.p[2]) + b.r) b.pass = -1; if (!out && b.pass >= 0) return; } // through the doorway, or as far as the room lets it
     if (b.exit !== undefined) return;
     for (const s of this.solids) {
       const d = sub(b.p, s.O), dist = dot(d, s.N), r = this.support(b, s.N);
@@ -232,7 +243,7 @@ export class Physics {
     if (b.box && b.settle) { b.q = b.settle; b.settle = null; b.p[1] = at[1] + b.r; }
     if (b.bounces > b.life && this.leave(b, beat, spb, Math.max(1.5, g))) return;
     // Pick the beat to come down on: big arcs, but never higher than the room.
-    const room = this.box.top - 0.55 - at[1] - b.r; let k = this.R.pick(m.slow ? [2, 4] : m.lively > 0.7 ? [1, 2, 2, 3] : [1, 2, 2]);
+    const room = Math.min(this.box.top - 0.55 - at[1] - b.r, this.above(b.p[0], b.p[2]) * 1.05); let k = this.R.pick(m.slow ? [2, 4] : m.lively > 0.7 ? [1, 2, 2, 3] : [1, 2, 2]);
     const near = Math.round(beat), base = Math.abs(beat - near) < 0.3 ? near : Math.ceil(beat);
     let tau = (base + k - beat) * spb; while (k > 1 && (g * tau * tau) / 8 > room) { k--; tau = (base + k - beat) * spb; }
     if (tau < 0.22) tau += spb;
@@ -240,6 +251,7 @@ export class Physics {
     let x = b.p[0] + b.v[0] * 0.8 * tau + (this.R() - 0.5) * 0.9, z = b.p[2] + b.v[2] * 0.8 * tau + (this.R() - 0.5) * 0.7; const X = this.box;
     // Glancing off a wall on the way is welcome. Landing outside the light is not.
     if (x < X.x0 + b.r || x > X.x1 - b.r || z > X.z1 - b.r || (z < X.z0 + b.r && this.R() < 0.5)) [x, z] = this.spot(b.r);
+    if (this.sight && !this.sight.seen([x, this.under(x, z) + b.r, z], b.r * 0.4)) [x, z] = this.spot(b.r);
     this.aim(b, [x, this.under(x, z) + b.r, z], tau, Math.max(1.2, g));
   }
 

@@ -57,8 +57,18 @@ if (engine) {
 }
 
 // ---- sound --------------------------------------------------------------------------
+/** Two small networks listen along in their own thread. Without them it still hears a kick drum. */
+let ears = null;
+function wakeEars(rate) {
+  if (!ears) {
+    try { ears = new Worker(new URL('./audio/listen-worker.js', import.meta.url), { type: 'module' }); } catch (e) { console.warn('no listening thread', e); return; }
+    ears.onerror = (e) => { console.warn('listening thread stopped', e.message); ears.terminate(); ears = { postMessage() {} }; };
+    ears.onmessage = ({ data: m }) => { if (m.beats) for (let i = 0; i < m.beats.length; i += 4) brain.hear(m.beats[i], m.beats[i + 1], m.beats[i + 2], m.beats[i + 3]); else if (m.tags) brain.taste(m.tags); else if (m.ready) { status.ears = m.ready[0]; if (m.why?.length) console.warn('listening with less:', m.why.join(', ')); } };
+  }
+  ears.postMessage({ sr: rate });
+}
 const ear = new Ear({
-  onblock: (b, t) => { try { brain.process(b, t); } catch (e) { console.error(e); brain.reset(); } const ev = brain.drain(); if (ev.length) events.push(...ev); if (events.length > 400) events.splice(0, 200); },
+  onblock: (b, t) => { ears?.postMessage({ b, t }); try { brain.process(b, t); } catch (e) { console.error(e); brain.reset(); } const ev = brain.drain(); if (ev.length) events.push(...ev); if (events.length > 400) events.splice(0, 200); },
   onstatus: (s) => {
     if (s.kind === 'lost') say(s.source === 'mic' ? 'The microphone went away. Looking for it.' : 'The shared tab stopped. Pick a source again.');
     if (s.kind === 'running') status.sound = s.label || s.source;
@@ -75,6 +85,7 @@ async function listen(source, opts = {}) {
     await ear.wake();
     if (ear.ctx && brain.sr !== ear.ctx.sampleRate) brain = new Brain(ear.ctx.sampleRate, { sensitivity: show.audio.sensitivity });
     else brain.reset();
+    wakeEars(ear.ctx.sampleRate);
     await ear.open(source, { device: show.audio.device, ...opts });
     show = sanitise({ ...show, audio: { ...show.audio, source } }); commit();
     status.devices = await Ear.devices(); pushInfo();
@@ -169,7 +180,7 @@ function loop(now) {
     const ev = events; events = [];
     const lag = show.audio.latency / 1000 + 0.008;
     sig.update(brain, ear.now(), dt, { latency: lag, speed: show.speed * (0.7 + 0.6 * show.intensity), events: ev });
-    const look = director.update(sig, ev, show, dt, { key: brain.key, major: brain.major }, lag);
+    const look = director.update(sig, ev, show, dt, { key: brain.key, major: brain.major, style: brain.style, feel: brain.palate.feel, sure: brain.palate.sure, vigour: brain.palate.vigour }, lag);
     look.gamma = show.output.gamma; look.crowd = crowd;
     if (scan) {
       if (now - scan.at > 6000) scan = null; else { look.scan = scan; if (++scan.frames === 3) link.send({ t: 'scanned', i: scan.i }, scan.id); }
@@ -203,7 +214,7 @@ function tick(look) {
   link.send({
     t: 'tick', bpm: +(sig.bpm || 0).toFixed(1), beat: +sig.beat.toFixed(3), phrase: +sig.phraseBeat.toFixed(2), state: sig.state, conf: +brain.conf.toFixed(2), kick: +sig.kick.toFixed(2),
     bands: [...sig.bands, sig.air].map((v) => +v.toFixed(2)), level: +sig.level.toFixed(2), quiet: brain.quiet > 1.5, energy: +sig.energy.toFixed(2), tension: +sig.tension.toFixed(2),
-    key: brain.keyConf > 0.15 ? `${NOTES[brain.key]} ${brain.major ? 'major' : 'minor'}` : '', pal: look.palette.map(toCss), fps: Math.round(stats.fps), q: +engine.q.toFixed(2), scanning: !!scan, ...r,
+    key: brain.keyConf > 0.15 ? `${NOTES[brain.key]} ${brain.major ? 'major' : 'minor'}` : '', style: brain.style || '', metre: brain.barLen, pal: look.palette.map(toCss), fps: Math.round(stats.fps), q: +engine.q.toFixed(2), scanning: !!scan, ...r,
   });
 }
 function preview() {

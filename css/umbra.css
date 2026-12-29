@@ -134,9 +134,19 @@ h2 { font-size: 17px; font-weight: 640; font-stretch: 108%; margin: 26px 0 10px;
 .scene.off .play img { opacity: .25; filter: grayscale(1); }
 .scene .play b { display: block; font-weight: 640; margin-top: 8px; font-size: 15px; }
 .scene .play small { display: block; color: var(--soft); font-size: 13px; line-height: 1.3; }
-.scene .tools { display: flex; gap: 6px; margin-top: 6px; }
-.scene .tools button { min-height: 44px; padding: 0 10px 0 0; font-size: 13px; color: var(--soft); text-align: left; }
-.scene .tools button[aria-pressed=true] { color: var(--key); font-weight: 660; }
+.group-head { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 10px; } .group-head h2 { margin: 0; }
+.group-head span { color: var(--soft); font-size: 14px; font-variant-numeric: tabular-nums; }
+.group-head button { margin-left: auto; min-height: 44px; margin-block: -12px; padding-left: 16px; font-size: 15px; font-weight: 560; color: var(--key); }
+#scene-mode { margin: 4px 0 14px; } #scene-mode button { flex: 1 1 0; }
+#mix { position: sticky; top: 0; z-index: 3; background: #000; padding: 10px 0 12px; margin-bottom: -10px; }
+#mix p { color: var(--soft); font-size: 15px; margin-bottom: 10px; } #mix p b { color: var(--ink); font-size: 28px; font-weight: 760; font-stretch: 125%; letter-spacing: -.02em; }
+.chip.plain { padding: 0 16px; } .chip[aria-pressed=true] { background: var(--ink); color: #000; }
+.picking .play { position: relative; } .picking .play b { margin-bottom: 2px; }
+.scene .tick { position: absolute; right: 8px; top: 8px; width: 30px; height: 30px; border-radius: 50%; background: var(--key); box-shadow: 0 0 0 2px #000; }
+.scene .tick::after { content: ''; position: absolute; left: 11px; top: 6px; width: 7px; height: 13px; border: solid #000; border-width: 0 3px 3px 0; transform: rotate(42deg); }
+.scene.off .tick { background: #000; box-shadow: inset 0 0 0 2px var(--soft); } .scene.off .tick::after { display: none; }
+.scene.off .play b { color: var(--soft); }
+.scene .more { min-height: 40px; font-size: 14px; color: var(--soft); } .scene .more[aria-pressed=true] { color: var(--key); font-weight: 640; } .scene .more:disabled { opacity: .35; }
 #shape { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 4px 0 12px; margin-bottom: 4px; }
 #shape h2 { margin-top: 12px; }
 

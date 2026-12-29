@@ -15,7 +15,8 @@
 //   stage   : +x right, +y up, +z toward the audience, wall near z = 0, and the
 //             tallest extent of the mapped area is 2 units
 
-import { applyH, clamp, isConvexQuad, m3, polygonArea, quadHomography, v3 } from '../core/math.js';
+import { applyH, clamp, isConvexQuad, lerp, m3, polygonArea, quadHomography, v3 } from '../core/math.js';
+import { Sight, lean } from './sight.js';
 
 export const MAX_SURFACES = 6;
 const SNAP = 0.0035;
@@ -230,7 +231,10 @@ export function solveRoom(allSurfaces, opts = {}) {
   // Walls set the scale: two units tall. A floor on its own is measured across.
   const S = walls.length ? 2 / Math.max(rb.hi[1] - rb.lo[1], (rb.hi[0] - rb.lo[0]) / 3.2, 1e-6) : 2.4 / Math.max(rb.hi[2] - rb.lo[2], (rb.hi[0] - rb.lo[0]) / 1.8, 1e-6);
   const midY = (rb.lo[1] + rb.hi[1]) / 2;
-  const off = [(rb.lo[0] + rb.hi[0]) / 2, walls.length ? midY : kinds.includes('floor') ? midY + 1 / S : midY - 1 / S, 0];
+  // When one wall carries most of the light, that wall is the middle of the show, not the
+  // middle of everything the beam happens to touch.
+  const main = refs.reduce((a, i) => (area[i] > area[a] ? i : a), refs[0]), share = area[main] / area.reduce((a, b) => a + b, 0), mx = box([main]), bias = refs.length > 1 ? lean(share) : 0;
+  const off = [lerp((rb.lo[0] + rb.hi[0]) / 2, (mx.lo[0] + mx.hi[0]) / 2, bias), walls.length ? midY : kinds.includes('floor') ? midY + 1 / S : midY - 1 / S, 0];
   const place = (p) => v3.mul(v3.sub(p, off), S);
   /** Where a point in the room lands in the projector's image, 0..1, or null behind the lens. */
   const project = (p) => {
@@ -269,7 +273,7 @@ export function solveRoom(allSurfaces, opts = {}) {
   unfold(frames, eye, touching);
   const ok = frames.every((fr) => [...fr.O, ...fr.U, ...fr.V, ...fr.N].every(Number.isFinite));
   if (!ok) return solveRoom([makeSurface([[0, 0], [1, 0], [1, 1], [0, 1]], { kind: 'wall' })], opts);
-  return { frames, eye, focal: f, throwRatio: f / aspect, confidence, links, lens, bounds: { lo, hi }, floor, project, joints: joints(frames, touching) };
+  return { frames, eye, focal: f, throwRatio: f / aspect, confidence, links, lens, bounds: { lo, hi }, floor, project, sight: new Sight(frames, eye), joints: joints(frames, touching) };
 }
 
 /** Angle inside the room at every place where two surfaces meet. 180 is flat. */

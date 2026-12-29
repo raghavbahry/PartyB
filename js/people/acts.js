@@ -3,6 +3,7 @@
 // Hands stay locked to the thing they hold, and a spin speeds up when the body tucks in.
 
 import { TAU, clamp, damp, rng } from '../core/math.js';
+import { Flow, Spring } from './flow.js';
 import { dress, soles } from './motion.js';
 import { Q, V } from './rig.js';
 
@@ -72,7 +73,7 @@ const ease = (x) => { const t = clamp(x, 0, 1); return t * t * t * (t * (6 * t -
 /** Plays a routine: picks moves that follow from each other and from what the music does. */
 export class Actor {
   constructor(r, act, seed, { flip = false, heels = 0 } = {}) {
-    this.r = r; this.act = act; this.R = rng(Math.floor(seed * 9973) + 5); this.flip = flip; this.heels = heels; this.cache = new Map(); this.yaw = 0; this.spin = 0; this.mom = 0; this.rise = act.start?.y ?? 0; this.free = act.home || 'floor'; this.now = null; this.last = []; this.next = { L: null, R: null }; this.on = { L: null, R: null }; this.grip = { L: 0, R: 0 };
+    this.r = r; this.act = act; this.R = rng(Math.floor(seed * 9973) + 5); this.flip = flip; this.heels = heels; this.cache = new Map(); this.yaw = 0; this.spin = 0; this.mom = 0; this.rise = act.start?.y ?? 0; this.free = act.home || 'floor'; this.now = null; this.last = []; this.flow = new Flow(act.snap ?? 0.35); this.body = new Spring(); this.queued = null; this.next = { L: null, R: null }; this.on = { L: null, R: null }; this.grip = { L: 0, R: 0 };
   }
   pose(n) { let p = this.cache.get(n); if (!p) { const S = this.act.poses[n]; if (!S) throw new Error(`no pose ${n}`); p = bake(this.r, S, this.act.prop, this.heels); if (this.flip) p = mirrored(p); this.cache.set(n, p); } return p; }
   /** Every pose solved ahead of time, so nothing is worked out mid-show. */
@@ -83,28 +84,48 @@ export class Actor {
     for (const [n, m] of Object.entries(M)) { if (m.from !== this.free) continue; let k = m.odds ?? 1; if (sig.dropAge < 2.5) k *= m.drop ?? 0.15; else if (st === 'build') k *= m.build ?? 0.6; else if (st === 'break' || st === 'intro' || st === 'outro') k *= m.slow ?? 0.4; if (this.last.includes(n)) k *= 0.12; if (k > 0) w.push([n, k]); }
     let x = this.R() * w.reduce((a, b) => a + b[1], 0); for (const [n, k] of w) { x -= k; if (x <= 0) return n; } return w[0][0];
   }
-  begin(name, at) { this.now = { name, m: this.act.moves[name], at, key: -1 }; this.last.push(name); if (this.last.length > 3) this.last.shift(); }
-  go(name, beat, d, opt = {}) {
-    const p = this.pose(name); this.from = this.cur ? { q: this.cur.q.map((x) => [...x]), root: [...this.cur.root], foot: this.cur.foot, y: this.cur.y, dy: this.cur.dy, silk: this.cur.silk } : null; this.to = p; this.t0 = beat; this.d = d; this.toY = opt.y ?? p.root[1] * this.legs; this.dY = opt.yd ?? d; if (!this.from) { this.from = { q: p.q.map((x) => [...x]), root: [...p.root], foot: p.foot, y: this.toY, dy: p.dy, silk: p.silk }; this.d = 0.01; this.yaw = -p.psi + p.face; } this.left = { ...this.on }; this.next = p.hold;
+  begin(name, at) { this.queued = null; this.now = { name, m: this.act.moves[name], at, key: -1 }; this.last.push(name); if (this.last.length > 3) this.last.shift(); }
+  go(name, beat, d, opt = {}, then = null) {
+    const p = this.pose(name), y = opt.y ?? p.root[1] * this.legs; this.toY = y;
+    this.flow.to(p, beat, d, { y, yd: opt.yd ?? d, next: then && this.pose(then.name), gap: then ? then.t0 - beat - d : 1, nextD: then ? then.d : 1, nextY: then ? then.y ?? this.pose(then.name).root[1] * this.legs : y });
+    if (!this.to) this.yaw = -p.psi + p.face; this.to = p; this.t0 = beat; this.d = d; this.paces = 0; this.left = { ...this.on }; this.next = p.hold;
+  }
+  /** What comes after key `i` of the move being danced: movement is shaped by where it is going. */
+  after(i) {
+    const N = this.now, K = N.m.keys, last = i + 1 >= K.length; if (last && !this.queued) { const was = this.free; this.free = N.m.to || N.m.from; this.queued = this.choose(this.sig); this.free = was; }
+    const at = last ? N.at + N.m.beats : N.at, [b, n, d = 2, o = {}] = last ? this.act.moves[this.queued].keys[0] : K[i + 1]; return { name: n, t0: at + b, d, y: o.y };
   }
   /** One step. Returns a pose for `dress`, how firmly the feet are on the floor, and what each hand holds. */
   update(sig, beat, dt) {
     this.legs ||= (() => { this.pose(Object.keys(this.act.poses)[0]); return this.r.legs; })();
-    if (still.pose && this.act.poses[still.pose]) { const p = this.pose(still.pose); this.from = null; this.to = p; this.yaw = still.yaw - p.psi + p.face; this.next = p.hold; this.left = null; this.grip = { L: p.hold.L ? 1 : 0, R: p.hold.R ? 1 : 0 }; this.cy = p.root[1] * this.legs - p.dy; return (this.cur = { q: p.q.map((x) => [...x]), root: [...p.root], foot: p.foot, y: p.root[1] * this.legs, low: 0, hands: p.hands, dy: p.dy, silk: p.silk, k: 1 }); }
+    if (still.pose && this.act.poses[still.pose]) { const p = this.pose(still.pose); this.to = p; this.flow.segs.length = 0; this.body.q = null; this.yaw = still.yaw - p.psi + p.face; this.next = p.hold; this.left = null; this.grip = { L: p.hold.L ? 1 : 0, R: p.hold.R ? 1 : 0 }; this.cy = p.root[1] * this.legs - p.dy; return (this.cur = { q: p.q.map((x) => [...x]), root: [...p.root], foot: p.foot, y: p.root[1] * this.legs, low: 0, hands: p.hands, dy: p.dy, silk: p.silk, k: 1 }); }
     // the drop never waits for a phrase to end
     if (sig.dropAge < 0.12 && !this.hit) { this.hit = true; let n = this.act.onDrop?.[this.now ? (beat - this.now.at > 2 && this.now.m.to) || this.free : this.free]; if (typeof n === 'function') n = n(this.cur ? Q.rot(this.cur.q[0], Y)[1] : 1); if (n) { this.free = this.act.moves[n].from; this.begin(n, Math.round(beat)); } } if (sig.dropAge > 1) this.hit = false;
-    let guard = 0; if (!this.now || beat < this.now.at - 4) this.begin(this.choose(sig), Math.floor(beat));
-    while (beat >= this.now.at + this.now.m.beats && guard++ < 6) { const at = this.now.at + this.now.m.beats; this.free = this.now.m.to || this.now.m.from; this.begin(this.choose(sig), beat - at > 8 ? Math.floor(beat) : at); }
-    const N = this.now, keys = N.m.keys; while (N.key + 1 < keys.length && beat >= N.at + keys[N.key + 1][0]) { N.key++; const [b, n, d = 2, o = {}] = keys[N.key]; const t0 = Math.max(N.at + b, beat - 0.02), end = N.at + b + d; this.go(n, t0, Math.max(end - t0, Math.min(d, 0.75)), o); } // a late start still lands on the beat, without a jump
-    const a = this.from, b = this.to, k = ease((beat - this.t0) / this.d), ky = ease((beat - this.t0) / this.dY), q = b.q.map((x, i) => Q.slerp(a.q[i], x, k)), y = a.y + (this.toY - a.y) * ky, root = V.lerp(a.root, b.root, k), foot = a.foot + (b.foot - a.foot) * k; root[1] = y / this.legs; const dy = (a.dy || 0) + (b.dy - (a.dy || 0)) * k; this.cy = y - dy;
+    this.sig = sig; let guard = 0; if (!this.now || beat < this.now.at - 4) this.begin(this.choose(sig), Math.floor(beat));
+    while (beat >= this.now.at + this.now.m.beats && guard++ < 6) { const at = this.now.at + this.now.m.beats; this.free = this.now.m.to || this.now.m.from; const n = this.queued && this.act.moves[this.queued].from === this.free ? this.queued : this.choose(sig); this.begin(n, beat - at > 8 ? Math.floor(beat) : at); }
+    const N = this.now, keys = N.m.keys; while (N.key + 1 < keys.length && beat >= N.at + keys[N.key + 1][0]) { N.key++; const [b, n, d = 2, o = {}] = keys[N.key]; const t0 = Math.max(N.at + b, beat - 0.02), end = N.at + b + d; this.go(n, t0, Math.max(end - t0, Math.min(d, 0.75)), o, this.after(N.key)); } // a late start still lands on the beat, without a jump
+    const bps0 = (sig.bpm || 120) / 60, F = this.flow.at(beat, bps0), b = this.to, a = F.from, k = F.k, q = this.body.step(this.groove(F.q, beat, sig, F.foot), dt, (j) => (j >= 7 && j <= 10 ? this.grip.L : j >= 11 && j <= 14 ? this.grip.R : 0)), root = F.root, y = F.y, foot = F.foot, dy = F.dy; root[1] = y / this.legs; this.cy = y - dy;
     // crossing the floor takes steps, not a slide
-    const far = Math.hypot(b.root[0] - a.root[0], b.root[2] - a.root[2]) * this.legs, turn = Math.abs(this.w || 0) * this.d * 60 / (sig.bpm || 128); if (foot > 0.55 && !N.m.step && (far > 0.12 || turn > 0.6) && k > 0 && k < 1) { const n = Math.max(1, Math.round(far / 0.4 + turn / 1.2)), p = k * n * TAU, up = Math.min(1, (far + turn * 0.3) * 3) * Math.sin(Math.PI * k); for (const [l, sg] of [[15, 1], [19, -1]]) { const u = Math.max(0, Math.sin(p) * sg) * up; q[l] = Q.mul(q[l], Q.axis([1, 0, 0], -0.42 * u)); q[l + 1] = Q.mul(q[l + 1], Q.axis([1, 0, 0], 0.75 * u)); } }
+    const far = Math.hypot(b.root[0] - a.root[0], b.root[2] - a.root[2]) * this.legs, turn = (this.spinning = damp(this.spinning || 0, Math.abs(this.w || 0), 4, dt)) * this.d * 60 / (sig.bpm || 128); if (foot > 0.5 && !N.m.step && (far > 0.12 || turn > 0.6) && k > 0 && k < 1) { const n = (this.paces ||= Math.max(1, Math.round(far / 0.4 + turn / 1.2))), p = k * n * TAU, up = Math.min(1, (far + turn * 0.3) * 3) * Math.sin(Math.PI * k) * clamp((foot - 0.5) * 3); for (const [l, sg] of [[15, 1], [19, -1]]) { const u = Math.max(0, Math.sin(p) * sg) * up; q[l] = Q.mul(q[l], Q.axis([1, 0, 0], -0.42 * u)); q[l + 1] = Q.mul(q[l + 1], Q.axis([1, 0, 0], 0.75 * u)); } }
     for (const s of 'LR') { const on = b.hold[s] ? 1 : 0; this.grip[s] += clamp((on ? ease((beat - this.t0) / (this.d * 0.8)) : Math.min(this.grip[s], 1 - ease((beat - this.t0) / (this.d * 0.45)))) - this.grip[s], -dt * 5, dt * 5); }
     // turning: momentum is kept, so arms and legs pulled in make it faster
     const m = N.m, bps = (sig.bpm || 128) / 60; let w;
     if (m.step) { w = (m.step / Math.max(0.2, b.root[2] * this.legs)) * bps * (this.flip ? -1 : 1); this.mom = w; } else if (m.spin) { const go = (m.spin * TAU * bps) / 4 * (this.flip ? -1 : 1) * (0.75 + 0.5 * (sig.state === 'build' ? sig.tension : sig.energy)); this.mom = damp(this.mom, go, sig.dropAge < 1.5 ? 6 : 1.6, dt); w = this.mom * clamp(0.13 / this.inertia(), 0.55, 1.9); } else { this.mom = damp(this.mom, 0, 2.5, dt); const goal = -b.psi + b.face, near = goal + TAU * Math.round((this.yaw - goal) / TAU); w = this.mom; this.yaw = damp(this.yaw, near, Math.abs(this.mom) < 1.2 ? 2.2 : 0, dt); }
     this.yaw += w * dt; this.w = w;
     return (this.cur = { q, root, foot, y, low: 0, hands: b.hands, k, dy, silk: b.silk });
+  }
+  /**
+   * What every dancer does without thinking: a wave that starts in the hips and leaves through
+   * the head, shoulders that answer, arms that draw slow circles. Bigger when the music is.
+   */
+  groove(q, beat, sig, up) {
+    const g = this.act.groove ?? 1, st = sig.state, e = (0.45 + 0.75 * sig.energy) * (st === 'drop' || st === 'peak' ? 1.2 : st === 'break' ? 0.8 : 1) * g, slow = st === 'break' || st === 'intro' || st === 'silence' ? 0.5 : 1, b = beat * Math.PI * slow, sn = Math.sin, s = this.flip ? -1 : 1, add = (j, x, y, z) => { q[j] = Q.mul(q[j], Q.euler(x, y, z)); };
+    const w = e * (0.55 + 0.45 * up), roll = 0.5 + 0.5 * sn(beat * Math.PI / 8); // eight bars from a side-to-side sway into full body rolls and back
+    add(1, 0.075 * w * roll * sn(b - 0.5), 0.05 * w * s * sn(b * 0.5), 0.07 * w * s * (1 - 0.5 * roll) * sn(b - 0.4)); add(2, 0.1 * w * roll * sn(b - 1.1), 0.05 * w * s * sn(b * 0.5 - 0.4), 0.06 * w * s * sn(b - 1)); add(3, 0.12 * w * roll * sn(b - 1.7), 0.07 * w * s * sn(b * 0.5 - 0.9), -0.07 * w * s * sn(b - 1.5));
+    add(4, 0.06 * w * sn(b - 2.2), 0, 0.05 * w * s * sn(b - 2)); add(6, 0.07 * w * sn(b - 2.7), 0.1 * w * s * sn(b * 0.5 - 1.6), 0.08 * w * s * sn(b - 2.4));
+    for (const [c, l, sg] of [[7, 'L', 1], [11, 'R', -1]]) { const free = 1 - this.grip[l], p = b * 0.5 + (sg > 0 ? 0 : Math.PI * 0.8); add(c, 0.05 * e * sn(p - 0.6), 0, 0.07 * e * sg * sn(p - 0.9)); if (free < 0.05) continue; const a = e * free; add(c + 1, 0.15 * a * sn(p - 1.2), 0.08 * a * sn(p * 2), 0.17 * a * Math.cos(p - 1.2)); add(c + 2, 0, 0.16 * a * sn(p - 1.9), 0.13 * a * sn(p - 2.2)); add(c + 3, 0.2 * a * sn(p - 2.6), 0, 0.26 * a * sg * sn(p - 2.9)); }
+    if (up < 0.6) for (const [l, sg] of [[15, 1], [19, -1]]) { const a = 0.07 * e * (1 - up); add(l, a * sn(b * 0.5 + sg), 0, a * 0.6 * Math.cos(b * 0.5 + sg)); add(l + 1, a * (0.6 + 0.6 * sn(b * 0.5 - 0.8 + sg)), 0, 0); add(l + 2, 1.6 * a * sn(b * 0.5 - 1.5 + sg), 0, 0); }
+    return q;
   }
   /** Resistance to turning about the prop's axis, from where the heavy parts are. */
   inertia() { const r = this.r, at = (n, m) => { const x = r.X[r.i(n)]; return m * (x[0] * x[0] + x[2] * x[2]); }; return 0.035 + at('root', 0.32) + at('spine02', 0.3) + at('head', 0.08) + ['L', 'R'].reduce((a, s) => a + at(`lowerleg01.${s}`, 0.09) + at(`foot.${s}`, 0.04) + at(`lowerarm01.${s}`, 0.025) + at(`wrist.${s}`, 0.015), 0); }

@@ -5,6 +5,7 @@
 
 import { applyH, clamp, m3, quadHomography, v3 } from '../core/math.js';
 import { MAX_CUTS, MAX_SURFACES, SHAPES, soloFrame, solveRoom } from '../map/geometry.js';
+import { Sight } from '../map/sight.js';
 import { GPU } from './gl.js';
 import { HEAD, MAIN } from './lib.glsl.js';
 import { SCENES, byId } from '../scenes/index.js';
@@ -25,10 +26,39 @@ vec3 sharp(vec2 q){
   vec3 lo = min(c, min(min(n, s), min(r, l))), hi = max(c, max(max(n, s), max(r, l)));
   return clamp(c + (c - .25 * (n + s + r + l)) * uSharp, lo, hi);
 }
+uniform float uFold; // how many times the picture is folded round its centre; 0 for not at all
+vec2 uvOf(vec2 p){ vec2 d = p - uFO; return vec2(dot(d, uFU) / dot(uFU, uFU), dot(d, uFV) / dot(uFV, uFV)); }
+float inside(vec2 q){ return step(abs(q.x - .5), .5) * step(abs(q.y - .5), .5); }
+vec2 mir(vec2 q){ return 1. - abs(1. - mod(q, 2.)); } // past the edge, the picture carries on as its own reflection
+vec3 B(vec2 q){ return textureLod(uB2, clamp(q, vec2(0.), vec2(1.)) * uUseB, 0.).rgb * inside(q); }
+/** Broken glass: which piece is this, and how far to its edge. */
+vec3 shard(vec2 p){ vec2 g = p * 2.7, i = floor(g), f = fract(g), id = i; float d = 9., e = 9.; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 o = vec2(x, y), q = o + h22(i + o + 40.) * .92 - f; float l = dot(q, q); if (l < d) { e = d; d = l; id = i + o; } else e = min(e, l); } return vec3(h21(id + 7.), sqrt(e) - sqrt(d), h21(id + 19.)); }
+/** Changes with a body to them: the old picture burns, flips, is swept away, sucked in, or smashed. */
+vec3 leave(vec3 c, float k){
+  vec2 at = uFront.xy, d = P - at; float r = length(d), n = fbm(WP * 2.6 + uSeed * 40.);
+  if (uWipe < 7.) { // burns through like paper
+    float e = k * 1.35 - n * 1.05 - .12, m = smoothstep(0., .012, e), sp = step(.985, h21(floor(P * 90.) + floor(uTime * 24.))) * smoothstep(.0, .1, e) * smoothstep(.3, .1, e); vec3 b = B(vUV) * (1. - .92 * smoothstep(-.13, -.01, e)); vec3 hot = mix(vec3(2.6, .5, .04), vec3(5., 2.6, .9), noise(WP * 14. + uTime * 3.));
+    return mix(b, c, m) + hot * (exp(-abs(e) * 60.) * 1.1 + sp * 1.4); }
+  if (uWipe < 8.) { // blocks turn over, a wave of them
+    vec2 id = floor(P * 4.5), cc = (id + .5) / 4.5; float ord = .4 * h21(id) + .6 * sat(length(cc - at) / uFront.w), t = sat((k * 1.55 - ord) * 1.9), s = cos(t * PI); vec2 l = P - cc; l.x /= max(abs(s), .03); float in_ = step(abs(l.x), .111); vec2 q = uvOf(cc + l);
+    vec3 a = t < .5 ? B(q) : A(q) * inside(q); float lit = .3 + .7 * abs(s), edge = smoothstep(.1, .111, max(abs(l.x), abs(l.y))) * sin(t * PI); return a * in_ * lit + cyc(ord + uPhrase) * edge * 1.6 * in_; }
+  if (uWipe < 9.) { // a curtain drawn across, old picture and all
+    float pos = (dot(WP, uFront.xyz) + uSweep0) / uFront.w, e = k * 1.5 - pos - .05 * sin(P.y * 2.6 + k * 8.), near = exp(min(e, 0.) * 7.), fold = pos * 58. + 5. * near + sin(P.y * 1.7) * .8; if (e > 0.) return c * smoothstep(0., .07, e) * 1. + c * (1. - smoothstep(0., .07, e)) * .25;
+    vec2 q = uvOf(P + normalize(uFront.xy + 1e-4) * near * (.14 + .035 * sin(fold))); return B(q) * mix(1., .35 + .75 * (.5 + .5 * cos(fold)), near) + uPal[4] * pow(.5 + .5 * cos(fold), 12.) * near * .3; }
+  if (uWipe < 10.) { // everything falls into one point, and the next world comes out of it
+    float R = uFront.w, w = .56; if (k < w) { float a = k / w, z = 1. - a * a * a, g = r / max(z, 1e-3), tw = 3.4 * a * a * exp(-r * 1.2); vec2 q = rot(tw) * d / max(z, 1e-3); float hole = R * a * a * .1; return B(mir(uvOf(at + q))) * smoothstep(1.5 - .9 * a, .9 - .8 * a, r / R) * smoothstep(hole, hole * 1.5 + .01, r) * (1. + 2.5 * a * exp(-r * 4.)) + mix(uPal[0], uPal[4], .6) * exp(-abs(r - hole * 1.3) * 26.) * a * 1.6 * step(g, 99.); }
+    float a = (k - w) / (1. - w), e = 1. - pow(1. - a, 3.), rr = R * 1.15 * e; vec2 q = uvOf(at + d / mix(.35, 1., e)); return A(mir(q)) * smoothstep(rr, rr - .08, r) + mix(uPal[1], uPal[4], .6) * exp(-abs(r - rr) * 16.) * 2.2 * (1. - a); }
+  // struck: cracks race out from the blow, then the pieces drop
+  vec3 o = c, v0 = shard(P); bool got = false;
+  for (int i = 0; i < 7 && !got; i++) { float f = float(i) / 6., drop = f * f * 3.; vec2 q = P + vec2(0., drop); vec3 v = shard(q); float hit = length(q - at) / uFront.w, t = max(0., k * 1.5 - .16 - hit * .55 - v.x * .22), fall = t * t * 9.; if (abs(fall - drop) < .09 + drop * .22 || (i == 0 && t <= 0.)) { vec2 p2 = P + vec2(0., fall); if ((shard(p2).x == v.x && inside(uvOf(p2)) > .5) || t <= 0.) { o = B(uvOf(p2)) * (t > 0. ? .8 + .6 * v.z : 1.); float line = smoothstep(.05, .0, shard(p2).y) * smoothstep(0., .1, k * 2.4 - hit); o += mix(uPal[4], vec3(1.), .4) * line * 1.5; got = true; } } }
+  return o;
+}
 void main(){
   setupView();
-  vec3 c = sharp(vUV);
-  if (uHasB > .5) {
+  vec2 q0 = vUV; if (uFold > .5) { vec2 d = P; float a = atan(d.y, d.x) + uBeat * .1, w = TAU / uFold; a = abs(mod(a, w) - .5 * w); q0 = uvOf(length(d) * vec2(cos(a), sin(a))); q0 = 1. - abs(1. - mod(q0, 2.)); }
+  vec3 c = uFold > .5 ? A(q0) : sharp(vUV);
+  if (uHasB > .5 && uWipe >= 6.) c = leave(c, uMix);
+  else if (uHasB > .5) {
     // The change travels through the room itself, so it runs off one wall, across the
     // floor and up the next without a jump at the seams.
     vec3 b = textureLod(uB2, vUV * uUseB, 0.).rgb; float k = uMix, m, soft = .5 * (1. - k) * k + .015, n = fbm(WP * 2.3 + uSeed * 40.);
@@ -237,7 +267,7 @@ export class Engine {
     const mx = Math.max(0.5, ...this.views.map((v) => Math.max(...[v.O, v3.add(v.O, v.U), v3.add(v3.add(v.O, v.U), v.V)].map((p) => Math.abs(p[0])))));
     this.wide = mx * 1.12;
     const world = this.routing === 'world';
-    this.roomCtx = { views: this.views, bounds: world ? this.room.bounds : null, eye: this.room.eye, floor: world ? this.room.floor : null };
+    this.roomCtx = { views: this.views, bounds: world ? this.room.bounds : null, eye: this.room.eye, floor: world ? this.room.floor : null, sight: world ? this.room.sight : new Sight(this.views, this.views[0]?.eye || [0, 0, 3.4]) };
     // Walls stand on the floor, so they are painted over it wherever the two overlap.
     this.paint = [...this.views].sort((a, b) => Number(a.kind === 'wall') - Number(b.kind === 'wall'));
     this.allocate();
@@ -388,7 +418,7 @@ export class Engine {
           this.pCombine.use({
             ...common, ...vu, uSeed: look.layer.seed, uA: s.settled || s.A, uB2: hasB ? s.B : null, uPrev: s.fb.read, uUseA: s.useA || [1, 1], uUseB: s.useB || [1, 1],
             uTexA: [s.w * (s.useA?.[0] || 1), s.h * (s.useA?.[1] || 1)], uHasB: hasB ? 1 : 0, uMix: look.mix, uWipe: look.wipe || 0, ...this.front(look, v), uDecay: Math.pow(post.trail, k), uZoom: post.zoom * k, uSpin: post.spin * k,
-            uSharp: (s.useA?.[0] || 1) < 0.98 ? 0.55 : 0, uOver: [look.over[0], look.over[1] * this.mixOf(look, 'marks'), look.over[2], look.over[3] * this.mixOf(look, 'marks')], uLampP: lamp,
+            uSharp: (s.useA?.[0] || 1) < 0.98 ? 0.55 : 0, uOver: [look.over[0], look.over[1] * this.mixOf(look, 'marks'), look.over[2], look.over[3] * this.mixOf(look, 'marks')], uLampP: lamp, uFold: look.fold || 0,
           });
           g.quad(); s.fb.swap();
         }
@@ -432,7 +462,7 @@ export class Engine {
   /** Turn the director's idea of a transition into this room's geometry. */
   front(look, v) {
     const pts = this.views.flatMap((w) => w.corners.map((c, i) => (this.routing === 'world' ? c : v3.add(w.O, v3.add(v3.mul(w.U, i === 1 || i === 2 ? 1 : 0), v3.mul(w.V, i > 1 ? 1 : 0)))))), dir = look.wipeDir || [1, 0, 0], n = this.views.length;
-    if (look.wipe === 3) { const d = pts.map((p) => v3.dot(p, dir)), lo = Math.min(...d), hi = Math.max(...d); return { uFront: [...dir, hi - lo], uSweep0: -lo, uOrder: 0 }; }
+    if (look.wipe === 3 || look.wipe === 8) { const d = pts.map((p) => v3.dot(p, dir)), lo = Math.min(...d), hi = Math.max(...d); return { uFront: [...dir, hi - lo], uSweep0: -lo, uOrder: 0 }; }
     const c = look.wipeAt || [0, 0, 0], order = dir[0] >= 0 ? v.index : n - 1 - v.index;
     return { uFront: [...c, Math.max(...pts.map((p) => v3.len(v3.sub(p, c)))) + 0.1], uSweep0: 0, uOrder: n > 1 ? order / n : 0 };
   }

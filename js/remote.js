@@ -123,15 +123,31 @@ function renderSchemes() {
 }
 
 // ---- scenes --------------------------------------------------------------------------------------
+let picking = false; // false: a tap plays the reel. true: a tap puts it in or takes it out of the automatic mix
+const LEAST = 3, everyone = SCENES.map((s) => s.id), dancers = GROUPS.slice(0, 3).flatMap((g) => g.ids), worlds = everyone.filter((id) => !dancers.includes(id));
+/** Change who is in the mix. Never fewer than three, so the show always has somewhere to go. */
+function leaveOut(ids) {
+  const off = [...new Set(ids)]; if (everyone.length - off.length < LEAST) { toast(`Keep at least ${LEAST}, so the show has somewhere to go.`); return; }
+  buzz(); set('off', off); renderScenes();
+}
+const mixSets = [['Everything', []], ['Dancers only', worlds], ['No dancers', dancers]];
 function renderScenes() {
-  $('scene-list').replaceChildren(...GROUPS.flatMap((g) => [h('h2', {}, g.name), h('div', { className: 'scenes' }, ...g.ids.map((id) => {
-    const s = byId[id], love = show.love.includes(id), off = show.off.includes(id);
-    return h('div', { className: `scene${off ? ' off' : ''}`, 'data-id': id },
-      h('button', { className: 'play', type: 'button', onclick: () => { buzz(); cmd('scene', { id }); toast(`${s.name} on the next beat`, 1500); } }, h('img', { src: `thumbs/${id}.jpg`, alt: '', loading: 'lazy', width: 320, height: 180 }), h('b', {}, s.name), h('small', {}, s.about)),
-      h('div', { className: 'tools' },
-        h('button', { type: 'button', 'aria-pressed': String(love), onclick: () => { set('love', love ? show.love.filter((x) => x !== id) : [...show.love, id]); renderScenes(); } }, love ? 'Favourite' : 'Favour'),
-        h('button', { type: 'button', 'aria-pressed': String(off), onclick: () => { set('off', off ? show.off.filter((x) => x !== id) : [...show.off, id]); renderScenes(); } }, off ? 'Left out' : 'Leave out')));
-  }))]));
+  const off = show.off, inside = everyone.length - off.length;
+  choice($('scene-mode'), [[false, 'Play a reel now'], [true, 'Choose the mix']], picking, (v) => { picking = v; renderScenes(); });
+  $('mix').hidden = !picking; $('shape').hidden = picking;
+  $('mix-count').replaceChildren(h('b', {}, String(inside)), ` of ${everyone.length} in the automatic mix`);
+  $('mix-sets').replaceChildren(...mixSets.map(([label, out]) => h('button', { className: 'chip plain', type: 'button', 'aria-pressed': String(out.length === off.length && out.every((id) => off.includes(id))), onclick: () => leaveOut(out) }, label)));
+  $('scene-list').replaceChildren(...GROUPS.flatMap((g) => {
+    const n = g.ids.filter((id) => !off.includes(id)).length;
+    const head = h('div', { className: 'group-head' }, h('h2', {}, g.name), picking ? h('span', {}, `${n} of ${g.ids.length}`) : null, picking ? h('button', { type: 'button', onclick: () => leaveOut(n ? [...off, ...g.ids] : off.filter((id) => !g.ids.includes(id))) }, n ? 'Take all out' : 'Put all in') : null);
+    return [head, h('div', { className: `scenes${picking ? ' picking' : ''}` }, ...g.ids.map((id) => {
+      const s = byId[id], love = show.love.includes(id), out = off.includes(id), img = h('img', { src: `thumbs/${id}.jpg`, alt: '', loading: 'lazy', width: 320, height: 180 });
+      if (!picking) return h('div', { className: `scene${out ? ' off' : ''}`, 'data-id': id }, h('button', { className: 'play', type: 'button', onclick: () => { buzz(); cmd('scene', { id }); toast(`${s.name} on the next beat`, 1500); } }, img, h('b', {}, s.name), h('small', {}, out ? 'Not in the automatic mix' : s.about)));
+      return h('div', { className: `scene${out ? ' off' : ''}`, 'data-id': id },
+        h('button', { className: 'play', type: 'button', role: 'switch', 'aria-checked': String(!out), 'aria-label': `${s.name} in the automatic mix`, onclick: () => leaveOut(out ? off.filter((x) => x !== id) : [...off, id]) }, img, h('i', { className: 'tick' }), h('b', {}, s.name)),
+        h('button', { className: 'more', type: 'button', disabled: out, 'aria-pressed': String(love && !out), onclick: () => { buzz(); set('love', love ? show.love.filter((x) => x !== id) : [...show.love, id]); renderScenes(); } }, love ? 'Shows up more' : 'Show it more'));
+    }))];
+  }));
   markScenes();
 }
 function markScenes() { for (const e of document.querySelectorAll('.scene')) { e.classList.toggle('now', e.dataset.id === now.scene); e.classList.toggle('next', e.dataset.id === now.next && now.next !== now.scene); } }

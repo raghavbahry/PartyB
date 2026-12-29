@@ -3,10 +3,11 @@
 
 import { surfaceViewProj } from '../map/geometry.js';
 import { CUT_NONE } from './wardrobe.js';
-import { FABRIC, FS_AIR, FS_CLOTH, FS_DEPTH, FS_GEM, FS_PERSON, FS_RESOLVE, LIGHT, OUT, VS_AIR, VS_CLOTH, VS_GEM, VS_PERSON } from './glsl.js';
+import { FABRIC, FS_AIR, FS_CLOTH, FS_DEPTH, FS_GEM, FS_HAIR, FS_PERSON, FS_RESOLVE, LIGHT, OUT, VS_AIR, VS_CLOTH, VS_GEM, VS_HAIR, VS_PERSON } from './glsl.js';
+import { MANE_H, NODES } from './hair.js';
 
 export const ROWS = 8, CLOTH_W = 64, CLOTH_H = 512, BONE_W = 384;
-const STILL = new Float32Array(12);
+const STILL = new Float32Array(12), V3 = (v) => [v[0], v[1], v[2]];
 const BODY = [['pos', 0, 4], ['nrm', 1, 4], ['cloth', 2, 4], ['cnrm', 3, 4], ['leg', 4, 2], ['smile', 5, 4], ['blink', 6, 4]];
 const PART = [['pos', 0, 4], ['nrm', 1, 4], ['smile', 5, 4], ['blink', 6, 4]];
 
@@ -64,13 +65,15 @@ export class Company {
     this.pCloth = gpu.program(frag(FS_CLOTH), VS_CLOTH, 'cloth');
     this.pGem = gpu.program(frag(FS_GEM), VS_GEM, 'jewels');
     this.pAir = gpu.program(frag(FS_AIR), VS_AIR, 'petals');
+    this.pHair = gpu.program(frag(FS_HAIR), VS_HAIR, 'hair');
+    this.pHairD = gpu.program(FS_DEPTH, VS_HAIR, 'hair shadow');
     this.pPersonD = gpu.program(FS_DEPTH, VS_PERSON, 'people shadow');
     this.pClothD = gpu.program(FS_DEPTH, VS_CLOTH, 'cloth shadow');
     this.pGemD = gpu.program(FS_DEPTH, VS_GEM, 'jewel shadow');
     this.pResolve = gpu.program(FS_RESOLVE, undefined, 'people resolve');
-    this.all = [this.pPerson, this.pCloth, this.pGem, this.pAir, this.pPersonD, this.pClothD, this.pGemD, this.pResolve];
+    this.all = [this.pPerson, this.pCloth, this.pGem, this.pAir, this.pHair, this.pHairD, this.pPersonD, this.pClothD, this.pGemD, this.pResolve];
     this.meshes = new Map(); this.pics = new Map(); this.grids = new Map(); this.gems = new Map();
-    this.bones = gpu.texture(BONE_W, ROWS, { format: 'rgba32f', filter: 'nearest' }); this.boneData = new Float32Array(BONE_W * ROWS * 4);
+    this.bones = gpu.texture(BONE_W, ROWS * 2, { format: 'rgba32f', filter: 'nearest' }); this.boneData = new Float32Array(BONE_W * ROWS * 2 * 4); this.mane = gpu.texture(NODES, MANE_H, { format: 'rgba32f', filter: 'nearest' }); this.manes = new Map();
     this.cloth = gpu.texture(CLOTH_W, CLOTH_H, { format: 'rgba32f', filter: 'nearest' });
     this.shadow = gpu.depthMap(1536);
     this.solid = {};
@@ -146,9 +149,15 @@ export class Company {
   upload(figs, clothData, clothRows) {
     const gl = this.g.gl; this.tick = (this.tick || 0) + 1;
     for (const [k, e] of this.gems) if (this.tick - e.used > 600) { for (const s of e.sets) gl.deleteVertexArray(s.vao); for (const b of e.bufs) gl.deleteBuffer(b); this.gems.delete(k); }
-    figs.slice(0, ROWS).forEach((f, r) => this.boneData.set(f.bones, r * BONE_W * 4));
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.bones.tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, BONE_W, Math.min(ROWS, figs.length), gl.RGBA, gl.FLOAT, this.boneData);
+    figs.slice(0, ROWS).forEach((f, r) => { this.boneData.set(f.bones, r * BONE_W * 4); this.boneData.set(f.r.dq, (r + ROWS) * BONE_W * 4); });
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.bones.tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, BONE_W, ROWS * 2, gl.RGBA, gl.FLOAT, this.boneData);
+    let row = 0; for (const f of figs) if (f.mane && row + f.mane.G <= MANE_H) { gl.bindTexture(gl.TEXTURE_2D, this.mane.tex); f.mane.row = row; gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, row, NODES, f.mane.G, gl.RGBA, gl.FLOAT, f.mane.tex); row += f.mane.G; }
+    for (const [k, e] of this.manes) if (this.tick - e.used > 600) { gl.deleteVertexArray(e.vao); gl.deleteBuffer(e.b); this.manes.delete(k); }
     if (clothRows) { gl.bindTexture(gl.TEXTURE_2D, this.cloth.tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CLOTH_W, Math.min(CLOTH_H, clothRows), gl.RGBA, gl.FLOAT, clothData); }
+  }
+
+  strands(m) {
+    let e = this.manes.get(m); if (!e) { const gl = this.g.gl, b = this.buffer(m.data), vao = gl.createVertexArray(); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, b); for (let i = 0; i < 3; i++) { gl.enableVertexAttribArray(10 + i); gl.vertexAttribPointer(10 + i, 4, gl.FLOAT, false, 48, i * 16); gl.vertexAttribDivisor(10 + i, 1); } gl.bindVertexArray(this.g.vao); e = { vao, b }; this.manes.set(m, e); } e.used = this.tick; return e;
   }
 
   /** One pass over the whole cast. `depth` picks the cheap shaders for the shadow map. */
@@ -170,6 +179,10 @@ export class Company {
       P.set({ uStatue: f.statue || [0, 0, 0, 0] }); if (!depth && !(f.statue?.[0] > 0)) { for (const s of ['brows', 'lashes']) if (m[s]) { P.set({ uKind: 3, uTex: pic(`${s}.webp`) }); tri(m[s]); } }
       if (f.hair && m[f.hair]) { P.set({ uKind: 2, uTex: pic(`${f.hair}.webp`) }); tri(m[f.hair]); }
     });
+    if (figs.some((f) => f.mane && !f.unseen)) {
+      const D = depth ? this.pHairD : this.pHair; D.use({ uClipY: -99, ...u, uBones: this.bones, uMane: this.mane, uMirror: u.uMirror ?? -99, uSkirt: [0, 0, 0, 0], uKind: 0, uStatue: [0, 0, 0, 0] }); const few = depth || u.half ? 3 : 1, M = u.uVP, px = 1 / Math.hypot(M[1], M[5], M[9]) / (u.high || 1080);
+      figs.forEach((f, r) => { const m = f.mane; if (!m || f.unseen) return; const c = m.cut, seg = few > 1 ? 10 : 18; D.set({ uRow: r, uHairC: f.hairC, uTint: f.tint || [0, 0, 0, 0], uFrom: V3(m.s.mid), uManeA: [m.row, NODES, seg, m.s.bone], uManeB: [c.wave, c.turns, c.clump, c.frizz], uManeC: [0.0007 * m.wide * (few > 1 ? 2 : 1), 1, c.tie ? (c.pinned - 1) / (NODES - 1) : 0, m.scale || 1], uManeD: [depth ? 0 : 0.8, px * 2, 0, 0] }); gl.bindVertexArray(this.strands(m).vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (seg + 1) * 2, Math.floor(m.count / few)); });
+    }
     if (a2c) gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     if (figs.some((f) => f.gems)) {
       G.use({ ...u, uBones: this.bones, uMirror: u.uMirror ?? -99, uKind: 0, uSkirt: [0, 0, 0, 0] });
@@ -220,7 +233,7 @@ export class Company {
   mirror(figs, u, view, w, h, floorY) {
     const g = this.g, gl = g.gl, W = Math.max(16, w >> 1), H = Math.max(16, h >> 1);
     if (!this.refl || this.refl.w < W || this.refl.h < H) { g.free(this.refl); this.refl = g.target(Math.max(W, this.refl?.w || 0), Math.max(H, this.refl?.h || 0), { depth: true }); gl.bindTexture(gl.TEXTURE_2D, this.refl.tex); }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.refl.fbo); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); const cam = this.camera(view, u); if (this.cull(figs, cam, floorY)) { this.state(true); this.pass(figs, { ...u, ...cam, uShadow: this.shadow, uMirror: floorY, smooth: false, half: true }); this.state(false); }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.refl.fbo); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); const cam = this.camera(view, u); if (this.cull(figs, cam, floorY)) { this.state(true); this.pass(figs, { ...u, ...cam, uShadow: this.shadow, uMirror: floorY, smooth: false, half: true, high: H }); this.state(false); }
     return { uRefl: this.refl, uReflUse: [W / this.refl.w, H / this.refl.h] };
   }
 
@@ -228,7 +241,7 @@ export class Company {
     const g = this.g, gl = g.gl, cam = this.camera(view, u); if (!this.cull(figs, cam) && !u.air) return;
     if (!this.ms || this.ms.w < part.w || this.ms.h < part.h) { const w = Math.max(whole[0], this.ms?.w || 0), h = Math.max(whole[1], this.ms?.h || 0); this.ms?.free(); this.ms = g.msaa(w, h); }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms.fbo); gl.viewport(0, 0, part.w, part.h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); this.state(true);
-    this.pass(figs, { ...u, ...cam, uShadow: this.shadow, smooth: this.ms.samples > 1 }); this.state(false);
+    this.pass(figs, { ...u, ...cam, uShadow: this.shadow, smooth: this.ms.samples > 1, high: part.h }); this.state(false);
     this.ms.resolve(part.w, part.h);
     g.bind(part); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.SRC_ALPHA, gl.ZERO, gl.ONE);
     this.pResolve.use({ uS: this.ms.out, uUse: [part.w / this.ms.w, part.h / this.ms.h] }); g.quad(); gl.disable(gl.BLEND);

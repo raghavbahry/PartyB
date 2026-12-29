@@ -23,7 +23,7 @@ export const ricochet = {
   step(ctx) {
     const { sig, g, store, seed, dt, room } = ctx;
     if (!store.px) store.px = new Physics(seed);
-    if (store.for !== room) { store.for = room; store.px.setRoom(room.views, room.floor, room.bounds); store.room = roomUniforms(room); }
+    if (store.for !== room) { store.for = room; store.px.setRoom(room.views, room.floor, room.bounds, room.sight); store.room = roomUniforms(room); }
     const giant = g[2] < 0.16, size = giant ? 0.4 : 0.085 + 0.15 * (1 - g[2]);
     store.px.step(sig, dt, { want: giant ? 3 : Math.round(6 + 17 * g[2]), size, cubes: g[1] < 0.35 ? 0 : g[1] > 0.7 ? 1 : 0.5, lively: sig.energy });
     store.u = store.px.pack(store.u);

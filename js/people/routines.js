@@ -37,6 +37,7 @@ const poles = {
 for (const p of Object.values(poles)) p.hands ||= ['L', 'R'].map((s) => (p[`arm${s}`].on !== undefined ? 'bar' : 'ballet'));
 
 export const POLE_ACT = {
+  snap: 0.35, groove: 1,
   prop: POLE, poses: poles, home: 'floor', onDrop: { floor: 'leap', air: (up) => (up < 0.1 ? 'plunge' : 'slip') },
   moves: {
     pose: { from: 'floor', beats: 8, keys: [[0, 'stand', 2], [4, 'hair', 2]], slow: 1.2, drop: 0 },
@@ -76,6 +77,7 @@ const hoops = {
 };
 for (const p of Object.values(hoops)) p.hands = ['L', 'R'].map((s) => (p[`arm${s}`].ang !== undefined ? 'bar' : 'ballet'));
 export const HOOP_ACT = {
+  snap: 0.25, groove: 0.8,
   flies: true, prop: HOOP, poses: hoops, home: 'air', onDrop: { air: 'release' },
   moves: {
     sit: { from: 'air', beats: 8, spin: 0.7, keys: [[0, 'sit', 2.5, { y: 1.08 }], [4, 'salute', 2.5, { y: 1.12 }]], slow: 1.2 },
@@ -102,6 +104,7 @@ const silken = {
 };
 for (const p of Object.values(silken)) p.hands = ['L', 'R'].map((s) => (p[`arm${s}`].on !== undefined ? 'bar' : 'ballet'));
 export const SILK_ACT = {
+  snap: 0.25, groove: 0.8,
   prop: SILKS, poses: silken, home: 'air', onDrop: { air: 'fall' },
   moves: {
     hold: { from: 'air', beats: 8, spin: 0.5, keys: [[0, 'hold', 2.5, { y: 1.12 }], [4, 'bow', 2.5, { y: 1.15 }]] },
@@ -140,6 +143,7 @@ Object.assign(chairs, {
 chairs.kick = turned(chairs.kick, 1.2); chairs.kick.head = { up: [-0.1, 1, 0], fwd: [0.45, 0.05, 1] }; chairs.drop = turned(chairs.drop, 1.3);
 for (const p of Object.values(chairs)) p.hands = ['L', 'R'].map((s) => (p[`arm${s}`].on !== undefined ? 'bar' : 'ballet'));
 export const CHAIR_ACT = {
+  snap: 0.45, groove: 1.1,
   prop: CHAIR, poses: chairs, home: 'floor', onDrop: { floor: 'kicks' },
   moves: {
     cross: { from: 'floor', beats: 8, keys: [[0, 'cross', 2.2], [2.5, 'uncross', 1.5], [4, 'kick', 1.5], [6, 'cross', 1.5]] },
@@ -167,6 +171,7 @@ const fanned = {
 };
 for (const p of Object.values(fanned)) { p.hands = ['fist', 'fist']; p.y = 0.9; p.at = [0, 0]; }
 export const FAN_ACT = {
+  snap: 0.35, groove: 1.25,
   prop: NOTHING, poses: fanned, home: 'floor', onDrop: { floor: 'burst' },
   moves: {
     tease: { from: 'floor', beats: 8, keys: [[0, 'veil', 2.5], [4, 'wings', 2.5]] },
@@ -189,6 +194,7 @@ const lines = {
 };
 const four = (n) => Array.from({ length: n }, (_, k) => { const s = k % 2 ? 'R' : 'L', b = k * 4; return [[b, `knee${s}`, 0.9], [b + 1, 'stand', 0.9], [b + 2, `kick${s}`, 0.95], [b + 3, 'stand', 0.95]]; }).flat();
 export const LINE_ACT = {
+  snap: 0.5, groove: 0.7,
   prop: NOTHING, poses: lines, home: 'floor', onDrop: { floor: 'kicks' },
   moves: {
     kicks: { from: 'floor', beats: 16, keys: four(4), odds: 1.2, drop: 3, slow: 0.1, build: 1 },

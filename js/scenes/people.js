@@ -18,16 +18,22 @@ export const fetchPeople = (style) => { const n = needs(style); n.packs.forEach(
 
 const WARM = { 1: [1, 0.84, 0.66], 3: [1, 0.88, 0.76], 4: [1, 0.76, 0.52], 6: [1, 0.88, 0.76], 7: [1, 0.86, 0.72], 8: [1, 0.82, 0.62], 10: [1, 0.8, 0.6], 15: [1, 0.9, 0.84], 16: [0.86, 0.92, 1], 17: [1, 0.86, 0.7], 19: [1, 0.74, 0.5], 20: [1, 0.84, 0.64], 22: [1, 0.84, 0.66], 23: [1, 0.9, 0.78], 2: [0.8, 0.88, 1], 11: [0.8, 0.9, 1] };
 
-/** Where to stand so that no dark part of the wall hides the dancers: the spot that keeps most of them in the light. */
-function clearSpot(room, wide, homes, floor) {
-  const holes = room.views.filter((v) => v.kind === 'wall').flatMap((v) => (v.surface.cuts || []).map((c) => { const a = [0, 1].map((u) => v.O[0] + v.U[0] * (c.x + u * c.w) + v.V[0] * c.y), b = [0, 1].map((t) => v.O[1] + v.V[1] * (c.y + t * c.h) + v.U[1] * c.x); return [Math.min(...a), Math.max(...a), Math.min(...b), Math.max(...b)]; })).filter((h) => h[2] < floor + 1.7); if (!holes.length) return 0;
-  let best = 0, bs = 1e9; for (let i = -24; i <= 24; i++) { const x = (i / 24) * wide * 0.85; let s = Math.abs(x) * 0.12; for (const h of homes) { const l = h + x - 0.36, r = h + x + 0.36; for (const q of holes) s += Math.max(0, Math.min(r, q[1]) - Math.max(l, q[0])) * Math.min(1.6, Math.max(0.1, floor + 1.6 - q[2])); s += Math.max(0, Math.abs(h + x) + 0.3 - wide) * 1.5; } if (s < bs - 1e-6) { bs = s; best = x; } } return best;
+/**
+ * The stage this room really has: how big they can be and still fit in the light, where
+ * the lit ground is, and how far left and right a group may spread.
+ */
+const stages = new WeakMap();
+function stageFor(room, S, wide) {
+  let m = stages.get(room); if (!m) stages.set(room, (m = new Map())); let q = m.get(S); if (q) return q;
+  const F = room.floor, M0 = room.sight?.main, foot = M0 && M0.kind === 'wall' ? Math.min(M0.O[1], M0.O[1] + M0.V[1], M0.O[1] + M0.U[1] + M0.V[1]) : -1, floor = F ? F.y : S.giant ? 0.9 - 1.8 * S.scale : foot + 0.065 * Math.min(2, Math.abs(M0 ? M0.V[1] : 2)), z = F ? clamp(F.z0 + (F.z1 - F.z0) * 0.36, -0.2, 1.2) : 0.05, base = S.scale || 0.95, sight = room.sight; q = { floor, z, k: 1, x: 0, half: F ? (F.x1 - F.x0) / 2 : wide };
+  if (sight && !S.giant && !S.bust) { const one = sight.spot([[0, 0]], { floor, tall: 1.72 * base, half: 0.24, z, real: F }); q.k = one.k; const M = sight.main; if (M) { const w = Math.abs(M.U[0]) / 2; if (M.share > 0.6 || sight.list.length === 1) q.half = Math.min(q.half, Math.max(0.55, w)); } }
+  m.set(S, q); return q;
 }
 
 const giant = (S, room) => (room.floor ? Math.min(S.scale, ((room.bounds?.hi[1] ?? 1) - room.floor.y - 0.12) / 1.86) : S.scale);
 
 function make(id, name, about, roles, traits, extra = {}) {
-  const S = STYLES[id], build = (ctx, got, size = S.giant ? giant(S, ctx.room) : undefined) => Object.assign(new Troupe(id, got, ctx.seed, ctx.g, size), { size });
+  const S = STYLES[id], sizeIn = (room, wide) => (S.giant ? giant(S, room) : S.bust ? undefined : (S.scale || 0.95) * stageFor(room, S, wide).k), build = (ctx, got, size = sizeIn(ctx.room, ctx.wide)) => Object.assign(new Troupe(id, got, ctx.seed, ctx.g, size), { size });
   const curtain = (ctx, got, size) => { const w = ctx.store.ready, t = w && w.size === size ? w : build(ctx, got, size); ctx.store.ready = ctx.store.work = null; t.enter(); return t; };
   return {
     id, name, about, roles, traits, shader: S.set > 14 ? 'late' : 'people', grounded: true, solid: true, mesh: true, steady: 0.3, marks: 0, glow: 0.42, colour: 0.5, ...extra,
@@ -41,12 +47,12 @@ function make(id, name, about, roles, traits, extra = {}) {
     step(ctx) {
       const { store, sig, dt, g, room } = ctx, n = needs(id); store.ok = false; const got = gather(n.packs, n.images); if (!got) { fetchPeople(id); return; }
       const co = (ctx.library.company ||= new Company(ctx.gpu, ctx.head)); if (!co.ready()) return; store.co = co;
-      const F = room.floor; if (S.giant && store.giantFor !== room) { store.giantFor = room; store.troupe = null; } // on a real floor they step out of the wall and onto it
+      const F = room.floor, st = stageFor(room, S, ctx.wide); if (store.sizeFor !== room) { store.sizeFor = room; const k = sizeIn(room, ctx.wide); if (store.troupe && Math.abs((store.troupe.size ?? k) / k - 1) > 0.04) store.troupe = null; } // on a real floor they step out of the wall and onto it
       // A giant with no floor to stand on is seen from the hips up. With one, it fills the wall from floor to ceiling.
-      const size = S.giant ? giant(S, room) : undefined, t = (store.troupe ||= curtain(ctx, got, size));
-      const floor = F ? F.y : S.giant ? 0.9 - 1.8 * S.scale : -0.87, z = F ? clamp(F.z0 + (F.z1 - F.z0) * 0.36, -0.2, 1.2) : 0.05;
-      if (store.spotFor !== room) { store.spotFor = room; store.shift = clearSpot(room, F ? (F.x1 - F.x0) / 2 : ctx.wide, t.figs.map((f) => f.home[0]), floor); } store.dx = store.dx === undefined ? store.shift : damp(store.dx, store.shift, 1.5, dt); const cx = (F ? (F.x0 + F.x1) / 2 : 0) + store.dx;
-      t.step(sig, dt, g, floor, { wide: F ? (F.x1 - F.x0) / 2 : ctx.wide, z, x: cx, squeeze: 1, mid: 0.05 }); store.floor = floor; store.z = z; store.x = cx; store.scroll = (store.scroll || 0) + dt * (S.scroll || 0) * (sig.bpm || 120) / 120; store.ok = true;
+      const size = sizeIn(room, ctx.wide), t = (store.troupe ||= curtain(ctx, got, size)), floor = st.floor, wide = st.half;
+      if (store.spotFor !== room) { store.spotFor = room; const c = Math.min(1, wide / 1.5), p = S.bust || !room.sight ? { x: F ? (F.x0 + F.x1) / 2 : 0, z: st.z } : room.sight.spot(t.figs.map((f) => [f.home[0] * c, f.home[1]]), { floor, tall: 1.72 * (size || 0.95), half: 0.26, z: st.z, real: F, reach: S.act ? 0.25 : 0 }); if (p.lit !== undefined && p.lit < 0.05) { p.x = 0; } store.goal = p; }
+      store.dx = store.dx === undefined ? store.goal.x : damp(store.dx, store.goal.x, 1.5, dt); store.dz = store.dz === undefined ? store.goal.z : damp(store.dz, store.goal.z, 1.5, dt); const cx = store.dx, z = store.dz;
+      const feet = Object.assign((store.feet ||= Object.create(sig)), { beat: sig.step?.beat ?? sig.beat, bpm: sig.step?.bpm ?? sig.bpm, dt }); t.step(feet, dt, g, floor, { wide, z, x: cx, squeeze: 1, mid: 0.05 }); store.floor = floor; store.z = z; store.x = cx; store.scroll = (store.scroll || 0) + dt * (S.scroll || 0) * (sig.bpm || 120) / 120; store.ok = true;
     },
     prepare(ctx) {
       const { store, sig, common, room } = ctx; if (!store.ok) return { uOk: 0, uSet: S.set, uFl: -0.93, uAim: [0, 0, 0], uKeyP: [0, 3, 2], uKeyC: [0, 0, 0], uFillC: [0, 0, 0], uRimA: [0, 0, 0], uRimB: [0, 0, 0], uLamp: [1, 1, 0, 0], uShadow: null, uScroll: 0 };

@@ -29,7 +29,7 @@ export class Rig {
     this.J = ch.joints; this.T = ch.tails;
     this.L = Array.from({ length: this.n }, Q.id); this.W = Array.from({ length: this.n }, Q.id); this.X = this.J.map((j) => [...j]);
     this.root = [0, 0, 0]; this.place = { p: [0, 0, 0], s: 1, yaw: 0 };
-    this.out = new Float32Array((this.n + this.slots) * 12);
+    this.out = new Float32Array((this.n + this.slots) * 12); this.dq = new Float32Array((this.n + this.slots) * 8);
     this.off = this.J.map((j, i) => (this.parent[i] < 0 ? j : sub(j, this.J[this.parent[i]])));
     this.order = [...Array(this.n).keys()].sort((a, b) => this.depth(a) - this.depth(b));
     // how each finger bends: across the finger, towards the palm
@@ -84,11 +84,12 @@ export class Rig {
 
   /** Final matrices, in stage space, ready for the bone texture. */
   matrices(hair) {
-    const { p, s, yaw } = this.place, c = Math.cos(yaw) * s, n = Math.sin(yaw) * s, o = this.out;
+    const { p, s, yaw } = this.place, c = Math.cos(yaw) * s, n = Math.sin(yaw) * s, o = this.out, dq = this.dq, hy = Math.sin(yaw / 2), hc = Math.cos(yaw / 2);
     const put = (k, w, x, j) => { const [qx, qy, qz, qw] = w, m = [1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw), 2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw), 2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy)];
       const t = [x[0] - (m[0] * j[0] + m[1] * j[1] + m[2] * j[2]), x[1] - (m[3] * j[0] + m[4] * j[1] + m[5] * j[2]), x[2] - (m[6] * j[0] + m[7] * j[1] + m[8] * j[2])], b = k * 12;
       for (let i = 0; i < 3; i++) { o[b + i] = c * m[i] + n * m[6 + i]; o[b + 4 + i] = s * m[3 + i]; o[b + 8 + i] = -n * m[i] + c * m[6 + i]; }
-      o[b + 3] = c * t[0] + n * t[2] + p[0]; o[b + 7] = s * t[1] + p[1]; o[b + 11] = -n * t[0] + c * t[2] + p[2]; };
+      o[b + 3] = c * t[0] + n * t[2] + p[0]; o[b + 7] = s * t[1] + p[1]; o[b + 11] = -n * t[0] + c * t[2] + p[2];
+      const e = k * 8; dq[e] = hc * qx + hy * qz; dq[e + 1] = hc * qy + hy * qw; dq[e + 2] = hc * qz - hy * qx; dq[e + 3] = hc * qw - hy * qy; dq[e + 4] = o[b + 3]; dq[e + 5] = o[b + 7]; dq[e + 6] = o[b + 11]; };
     for (let i = 0; i < this.n; i++) put(i, this.W[i], this.X[i], this.J[i]);
     const head = this.ix.head; for (let k = 0; k < this.slots; k++) { const h = hair?.[k]; if (h) put(this.n + k, h.w, h.x, h.j); else put(this.n + k, this.W[head], this.X[head], this.J[head]); }
     return o;

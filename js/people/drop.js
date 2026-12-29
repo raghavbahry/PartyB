@@ -2,6 +2,7 @@
 // held, loose from there down, with the tail swinging behind the spin.
 
 import { TAU, clamp } from '../core/math.js';
+import { beats } from './cloth.js';
 import { Q, V } from './rig.js';
 
 const STEP = 1 / 90, NODES = 13;
@@ -26,9 +27,9 @@ export class Drop {
     const pts = [this.prop.top(this.side), ...pb.map((p, i) => V.lerp(pa[i], p, k))].map((p) => r.stage(p)), last = pts[pts.length - 1];
     // the loose end: a chain of points
     const seg = (this.long / (NODES - 1)) * sc; if (!this.C) { this.C = Array.from({ length: NODES }, (_, i) => { const q = [last[0] + 0.02 * i * sc, Math.max(floor + 0.012, last[1] - i * seg), last[2]]; return { p: [...q], o: [...q] }; }); this.from = last; }
-    this.clock = Math.min(this.clock + dt, STEP * 5); const n = Math.floor(this.clock / STEP); this.clock -= n * STEP;
+    if (!(dt > 0)) return; const [n, h] = beats(dt, STEP, 5), q0 = this.h ? h / this.h : 1; if (q0 !== 1) for (const c of this.C) for (let i = 0; i < 3; i++) c.o[i] = c.p[i] - (c.p[i] - c.o[i]) * q0; this.h = h;
     for (let q = 1; q <= n; q++) {
-      const h2 = STEP * STEP; this.C[0].p = V.lerp(this.from, last, q / n);
+      const h2 = h * h; this.C[0].p = V.lerp(this.from, last, q / n);
       for (let i = 1; i < NODES; i++) { const { p, o } = this.C[i], v = V.mul(V.sub(p, o), 0.992); this.C[i].o = [...p]; const low = p[1] < floor + 0.02 ? 0.6 : 1; for (let c = 0; c < 3; c++) p[c] += v[c] * low + (c === 1 ? -7.4 * sc * h2 : wind[c] * h2 * sc * 2); }
       for (let it = 0; it < 7; it++) for (let i = 1; i < NODES; i++) { const x = this.C[i - 1].p, y = this.C[i].p, d = V.sub(y, x), l = V.len(d) || 1e-6; if (l < seg && i > 1) continue; const m = (l - seg) / l; if (i === 1) for (let c = 0; c < 3; c++) y[c] -= d[c] * m; else for (let c = 0; c < 3; c++) { x[c] += d[c] * m * 0.4; y[c] -= d[c] * m * 0.6; } if (y[1] < floor + 0.012) y[1] = floor + 0.012; }
     }

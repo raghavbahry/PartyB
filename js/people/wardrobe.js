@@ -5,7 +5,7 @@ import { Cloth } from './cloth.js';
 import { Q, V } from './rig.js';
 
 export const CUT_NONE = { top: [9, 0, 0, 0], topB: [0.1, 2, 0, 0], topC: [0, 0, 0, 0], bot: [-9, 0, 0, 0], botB: [0, 0, 0, 0], more: [0, 9, 0, 0], hose: [0, 0, 0, 0] };
-export const FAB = { plain: 0, silk: 1, brocade: 2, sequin: 3, velvet: 4, leather: 5, mirror: 6, stripe: 7, sheer: 8, corset: 9, crystal: 10 };
+export const FAB = { plain: 0, silk: 1, brocade: 2, sequin: 3, velvet: 4, leather: 5, mirror: 6, stripe: 7, sheer: 8, corset: 9, crystal: 10, lace: 11, liquid: 12 };
 export const GEM = { gold: 0, ruby: 1, pearl: 2, silver: 3, emerald: 4, marigold: 5, jasmine: 6, lacquer: 7, hair: 8, cloth: 9, rose: 10, chrome: 11, plume: 12, plume2: 13, flame: 14, ember: 15, wood: 16 };
 
 /** One slot of fabric: colour, second colour, motif size, roughness, metal, sheen, pattern and border strength. */
@@ -34,6 +34,10 @@ export class Jewels {
     const t = this.t; for (let k = 0; k < rows; k++) { const Y = t.y(y) - k * r * 2.4, n = 64; for (let i = 0; i < n; i++) { const a = (i / n) * TAU, q = t.around(Y - 0.012 * Math.cos(a), a), p = V.add(q.p, V.mul(q.n, r * 0.9)); this.add('bead', p, { s: r, bone: 'root', kind: kinds[(i + k) % kinds.length] }); if (k === rows - 1 && hang && i % 2 === 0) for (let h = 0; h < hang; h++) this.add(coin ? 'coin' : 'petal', V.add(p, V.add(V.mul(q.n, 0.004 + 0.003 * h), [0, -0.016 - 0.02 * h, 0])), { up: coin ? V.add(q.n, [0, 0.2, 0]) : [0, 1, 0], s: coin ? 0.0115 : [0.005, 0.01, 0.005], bone: 'root', kind: coin ? 0 : 2 }); } }
     const c = t.around(t.y(y), 0); this.add('coin', V.add(c.p, [0, -0.004, 0.012]), { up: [0, 0, 1], s: 0.024, bone: 'root', kind: 0 }); this.add('bead', V.add(c.p, [0, -0.004, 0.016]), { s: 0.009, bone: 'root', kind: 1 }); return this;
   }
+  /** Little bows at the hips: two loops and two ends that hang. */
+  bows({ y = 0.152, kind = 0, r = 0.011 }) { const t = this.t; for (const g of [-1, 1]) { const q = t.around(t.y(y), g * 1.62), o = V.add(q.p, V.mul(q.n, 0.005)), f = [0, 0, 1]; this.add('bead', o, { s: 0.0048, bone: 'root', kind }); for (const d of [-1, 1]) { this.add('ring', V.add(o, V.mul([0, 0.25, d], r * 0.95)), { up: q.n, fwd: f, s: [r, r * 0.8, r * 0.72], bone: 'root', kind }); for (let i = 1; i < 9; i++) this.add('bead', V.add(o, [q.n[0] * 0.002 * i, -0.0062 * i, d * 0.0022 * i]), { s: 0.0022 + (i === 8 ? 0.0022 : 0), bone: g > 0 ? 'upperleg01.L' : 'upperleg01.R', kind }); } } return this; }
+  /** A fine chain round the waist, and one that drops from it. */
+  chain({ y = 0.4, drop = 0.045, kind = 0, r = 0.0021, centre = 0.0065 }) { const t = this.t; for (const [k, d] of [[0, drop], [1, drop * 0.25]]) for (let i = 0; i < 84; i++) { const a = (i / 84) * TAU, front = Math.max(0, Math.cos(a)), Y = t.y(y) - d * front * front - 0.004 * k, q = t.around(Y, a); this.add('bead', V.add(q.p, V.mul(q.n, r)), { s: r, bone: Y > t.y(0.42) ? 'spine04' : 'spine05', kind }); } const c = t.around(t.y(y) - drop, 0); this.add('bead', V.add(c.p, [0, -centre, centre * 0.7]), { s: centre, bone: 'spine05', kind: 1 }); return this; }
   bangles({ n = 8, from = 0.74, step = 0.02, kinds = [0], thick = 1, both = true }) {
     for (const s of both ? ['L', 'R'] : ['L']) for (let i = 0; i < n; i++) { const c = this.t.cuff(`lowerarm01.${s}`, `wrist.${s}`, from + i * step), w = c.r * 1.09 + 0.0012; this.add('ring', c.o, { up: c.u, s: [w, w * 0.75 * thick, w], bone: `lowerarm02.${s}`, kind: kinds[i % kinds.length] }); } return this;
   }
