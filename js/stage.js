@@ -22,6 +22,8 @@ const sig = new Signal();
 let crowd = false; // V: see the room as the crowd would, on a screen with no projector
 let events = [], started = false, editing = null, scan = null, watching = new Map(), errors = 0;
 const stats = { fps: 60, scale: 1 };
+/** An iPad calls itself a Mac. Its screen has far more pixels than AirPlay or a projector will show, so they go into frame rate instead. */
+const pad = navigator.maxTouchPoints > 1 && /Mac|iPad/.test(navigator.platform || '');
 
 function say(text, ms = 5000) {
   const t = $('toast'); t.textContent = text; t.hidden = !text; clearTimeout(say.t); if (text) say.t = setTimeout(() => { t.hidden = true; }, ms);
@@ -29,7 +31,7 @@ function say(text, ms = 5000) {
 }
 
 // ---- picture ------------------------------------------------------------------------
-try { engine = new Engine(canvas); } catch {
+try { engine = new Engine(canvas, pad ? { quality: 0.8 } : {}); } catch {
   document.body.classList.add('broken'); $('start-msg').textContent = 'This browser has no WebGL 2. Use a current Chrome, Edge or Safari.';
 }
 const director = new Director({
@@ -41,7 +43,7 @@ function fit() {
   if (!engine) return;
   const dpr = Math.min(devicePixelRatio || 1, 2);
   let w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
-  const k = Math.min(1, 2560 / Math.max(w, h)) * show.output.maxScale; // beyond this the GPU is better spent on detail
+  const k = Math.min(1, (pad ? 1920 : 2560) / Math.max(w, h)) * show.output.maxScale; // beyond this the GPU is better spent on detail
   w = Math.max(320, Math.round(w * k)); h = Math.max(180, Math.round(h * k));
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   const room = engine.setRoom(show.surfaces, { ...show.output, routing: show.routing });

@@ -4,7 +4,7 @@ Live projection mapping that listens. Point a projector at your walls, tell Umbr
 
 Every frame is drawn as it plays. There are no video files anywhere in this project.
 
-![Twelve dance styles, a crew, and faces as big as the wall](docs/dancers.jpg)
+![Dancers, a crew, and faces as big as the wall](docs/dancers.jpg)
 
 ## Start a show
 
@@ -32,7 +32,10 @@ Then:
 | --- | --- | --- |
 | Laptop and HDMI | The best result. Almost no delay | Cable length |
 | Mac and AirPlay | No cable. In Screen Mirroring, extend the desktop instead of mirroring it, so the projector gets its own clean window | Delay. Use the slider |
-| iPad and AirPlay | Smallest kit. Add the page to the Home Screen for full screen | The iPad is mirrored in its own shape, so a wide projector shows bars at the sides |
+| iPad and AirPlay | Smallest kit, no cable | The iPad is mirrored in its own shape, so a wide projector shows bars at the sides |
+| iPad and a cable | USB-C to HDMI. On an iPad Pro with an M1 or newer, turn on Stage Manager and move Umbra to the projector: it fills the whole picture, with the least delay | Cable length |
+
+**On an iPad**, use the online version: Safari only lets a page hear the microphone over https. Open the address, tap Share, **Add to Home Screen**, and start Umbra from that icon so nothing but the show is on screen. Play the music from another device or your speakers, not the iPad itself. Set Auto-Lock to Never for the night and keep it plugged in. Umbra keeps the picture at a size AirPlay can carry and turns its own quality up and down to stay smooth.
 
 AirPlay sends a picture of a screen, not a video feed the app can address. So the app runs on the device that is mirroring, and the phone controls it. Android has no built-in AirPlay sending.
 
@@ -82,18 +85,25 @@ With a slow wireless projector it plays early by exactly the delay you set. It e
 
 ![Every scene](docs/scenes.jpg)
 
-35 worlds. Each has its own genes (cast, costume, fabric, material, species, twist and so on), and the director re-deals them all night along with palettes, cameras, trails and light along the walls.
+45 worlds. Each has its own genes (cast, costume, fabric, material, species, twist and so on), and the director re-deals them all night along with palettes, cameras, trails and light along the walls.
 
 **Indian:** Temple (Bharatanatyam), Kathak, Garba, Bhangra, Filmi
+
 **Slow burn:** Tango, Velvet, Oasis, Strut, Duende, Silk, After hours
+
+**Late show:** Chrome (solo pole), Twins (two poles), Halo (aerial hoop), Aerial (silks), Plumes (feather fans), Revue (kick line), Cabaret (chair), Heels, Fire, Masquerade
+
 **Figures:** The crew, Colossus, Visage, The hunt, Leviathan, Medusa
+
 **Architecture:** Ricochet, Collapse, Kinetic wall, Cathedral, Hyperloop
+
 **Matter:** Swarm, Ink, Liquid metal, Growth, Storm, Singularity, Reliquary
+
 **Light:** Laser cage, Optic, Signal, Seismograph, Rose window
 
 ### The dancers
 
-Six people with real anatomy, skin, eyes and hair, all adults, always clothed. They move the way real dancers moved: Temple is danced from recordings of a trained Bharatanatyam dancer, and the two in Tango were recorded together. Umbra finds the beat inside every recording and bends it to yours, so the foot that hit the studio floor hits it on your kick.
+Six people with real anatomy, skin, eyes and hair, all adults, always clothed. They move the way real dancers moved: Temple is danced from recordings of a trained Bharatanatyam dancer, and the two in Tango were recorded together. Nobody has recorded a pole, hoop, silk, chair, fan or kick-line routine we could use, so those are written by hand, pose by pose: hands stay locked to what they hold, and a spin speeds up when the body tucks in. Umbra finds the beat inside every recording and bends it to yours, so the foot that hit the studio floor hits it on your kick.
 
 On top of that, live and in code: hand gestures, eyes that find the room, hips, spins that speed up as a build climbs, cloth and braids with weight, jewellery that swings, one real lamp with real shadows, and reflections in the floor. The costumes are cut to each body and their patterns are woven by formula, so no two nights are dressed the same.
 

@@ -4,7 +4,7 @@
 export class EarError extends Error { constructor(code, message) { super(message); this.code = code; } }
 
 const EXPLAIN = {
-  NotAllowedError: ['blocked', 'Microphone access is blocked. Allow it in the address bar, then try again.'],
+  NotAllowedError: ['blocked', 'Microphone access is blocked. Allow it for this page, then try again.'],
   NotFoundError: ['nomic', 'No microphone found. Plug one in or pick another source.'],
   NotReadableError: ['busy', 'Another app is holding the microphone. Close it, then try again.'],
 };
@@ -48,6 +48,7 @@ export class Ear {
   }
 
   async open(source, { device = '', file = null } = {}) {
+    try { if (navigator.audioSession) navigator.audioSession.type = source === 'mic' ? 'play-and-record' : source === 'none' ? 'auto' : 'playback'; } catch { /* only Apple has this, and only lately */ }
     await this.wake();
     if (source === 'none') { this.close(); this.onstatus({ kind: 'idle', source }); return; }
     if (source === 'mic') return this.#mic(device);
