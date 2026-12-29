@@ -30,7 +30,7 @@ function make(id, name, about, roles, traits, extra = {}) {
   const S = STYLES[id], build = (ctx, got, size = S.giant ? giant(S, ctx.room) : undefined) => Object.assign(new Troupe(id, got, ctx.seed, ctx.g, size), { size });
   const curtain = (ctx, got, size) => { const w = ctx.store.ready, t = w && w.size === size ? w : build(ctx, got, size); ctx.store.ready = ctx.store.work = null; t.enter(); return t; };
   return {
-    id, name, about, roles, traits, shader: 'people', grounded: true, solid: true, mesh: true, glow: 0.42, colour: 0.5, ...extra,
+    id, name, about, roles, traits, shader: 'people', grounded: true, solid: true, mesh: true, steady: 0.3, marks: 0, glow: 0.42, colour: 0.5, ...extra,
     company: () => needs(id), loaded: () => fetchPeople(id),
     /** Backstage: a slice of the work per frame, so nothing stutters when they walk on. */
     prime(ctx) {

@@ -341,6 +341,7 @@ export class Engine {
     const g = this.gpu, scene = byId[layer.scene], st = this.layerState(layer), p = this.program(scene);
     // Once things stand on your real floor, the camera may not move: the room does not.
     if (scene.still || (scene.grounded && this.roomCtx.floor)) common = { ...common, uCam: m3.toGL(m3.id()), uCamT: [0, 0, 0] };
+    else if (scene.steady !== undefined && common.uCamT) common = { ...common, uCamT: common.uCamT.map((v) => v * scene.steady) }; // people should not lose their heads to a camera move
     if (!p.ready()) return false;
     const ctx = { gpu: g, sig, g: layer.genes, seed: layer.seed, dt: sig.dt, store: st.store, room: this.roomCtx, wide: this.wide, q: this.q, library: this.library, head: HEAD, common };
     if (scene.step && st.stepped !== this.frame) { st.stepped = this.frame; scene.step(ctx); }
@@ -387,7 +388,7 @@ export class Engine {
           this.pCombine.use({
             ...common, ...vu, uSeed: look.layer.seed, uA: s.settled || s.A, uB2: hasB ? s.B : null, uPrev: s.fb.read, uUseA: s.useA || [1, 1], uUseB: s.useB || [1, 1],
             uTexA: [s.w * (s.useA?.[0] || 1), s.h * (s.useA?.[1] || 1)], uHasB: hasB ? 1 : 0, uMix: look.mix, uWipe: look.wipe || 0, ...this.front(look, v), uDecay: Math.pow(post.trail, k), uZoom: post.zoom * k, uSpin: post.spin * k,
-            uSharp: (s.useA?.[0] || 1) < 0.98 ? 0.55 : 0, uOver: look.over, uLampP: lamp,
+            uSharp: (s.useA?.[0] || 1) < 0.98 ? 0.55 : 0, uOver: [look.over[0], look.over[1] * this.mixOf(look, 'marks'), look.over[2], look.over[3] * this.mixOf(look, 'marks')], uLampP: lamp,
           });
           g.quad(); s.fb.swap();
         }

@@ -170,7 +170,7 @@ function wearGarba(t, J, { base, hairs, braid, scale, k }) {
 function wearBhangra(t, J, { scale, k }) {
   const [a, b] = STYLES.bhangra.cast()[k].silk; J.turban({}); J.necklace({ y: 0.97, drop: 0.14, width: 1.3, n: 36, r: 0.006, kinds: [0], pend: { every: 35, s: 0.026, shape: 'coin' } }).ghungroo({ rows: 2, n: 14 }).bangles({ n: 1, from: 0.86, kinds: [3], thick: 2.2 });
   return { outfit: { fab: slots(cloth('silk', a, C.gold, { rough: 0.6, work: 0.5, size: 20 }), cloth('brocade', b, C.gold, { size: 12, work: 1.3, rough: 0.55 }), cloth('brocade', b, C.gold, { rough: 0.6, size: 9 })) },
-    cloths: [skirt(t, { waist: 0.27, drop: 0.36, hem: 2, slot: 0, rows: 9, pleats: 10, depth: 0.008, scale, off: 0.055, pad: 0.026, border: 1.2, gather: 1.15 }), skirt(t, { waist: 0.24, drop: 0.9, hem: 2.5, rows: 13, pleats: 22, depth: 0.014, scale, border: 1.6, off: 0.045, gather: 1.3 })] };
+    cloths: [skirt(t, { waist: 0.25, drop: 0.86, hem: 2.9, rows: 14, pleats: 26, depth: 0.016, scale, border: 1.8, off: 0.05, pad: 0.052, volume: 0.6, gather: 1.3 })] };
 }
 function wearFilmi(t, J, { base, scale, look, k }) {
   const [a, b] = k ? [C.midnight, look.silk[0]] : look.silk; J.necklace({ y: 1.02, drop: 0.045, width: 2.1, n: 42, r: 0.005, kinds: [3, 1, 3] }).bangles({ n: 7, from: 0.76, kinds: [0, 1] }).jhumka({ base, size: 1.15 }).bindi(); if (!k) J.tikka({ band: false }).belt({ y: 0.32, rows: 2, r: 0.005, kinds: [0, 1], hang: 1 }); J.anklet({});

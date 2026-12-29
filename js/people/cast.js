@@ -110,9 +110,9 @@ export class Troupe {
 
   /** A head as big as the wall: only the neck and the eyes act. */
   bust(f, r, sig, g, floor, opt) {
-    const s = r.place.s, H = r.J[r.i('head')], b = sig.beat * 0.0625, turn = f.side ? f.side * -(1.18 - 0.2 * Math.sin(b * TAU)) : 0.75 * Math.sin(b * TAU * 0.5 + f.seed * 6) * (0.4 + g[3]), nod = 0.1 * Math.sin(b * TAU * 1.5 + 1) - 0.05 - 0.05 * sig.pulse * sig.energy; r.reset();
+    const s = r.place.s, H = r.J[r.i('head')], b = sig.beat * 0.0625, turn = f.side ? f.side * -(1.3 - 0.1 * Math.sin(b * TAU)) : 0.75 * Math.sin(b * TAU * 0.5 + f.seed * 6) * (0.4 + g[3]), nod = 0.1 * Math.sin(b * TAU * 1.5 + 1) - 0.05 - 0.05 * sig.pulse * sig.energy; r.reset();
     for (const [n, k] of [['neck01', 0.2], ['neck02', 0.25], ['neck03', 0.2], ['head', 0.35]]) r.set(n, Q.euler(nod * k, turn * k * 0.55, 0.12 * Math.sin(b * TAU + f.seed * 5) * k)); for (const e of 'LR') r.set(`eye.${e}`, Q.euler(0.06 * Math.sin(sig.time * 0.7), f.side ? 0 : -turn * 0.35 + 0.08 * Math.sin(sig.time * 0.5 + f.seed), 0));
-    r.root = [0, 0, 0]; r.solve(); r.place.yaw = turn * 0.45; r.place.p = [(opt.x || 0) + (f.side || 0) * (opt.wide || 1.6) * 0.42, (opt.mid ?? 0) - (H[1] + 0.055) * s, (opt.z || 0) - 0.55]; void floor;
+    r.root = [0, 0, 0]; r.solve(); r.place.yaw = turn * 0.45; r.place.p = [(opt.x || 0) + (f.side || 0) * (opt.wide || 1.6) * (0.455 + 0.015 * Math.sin(b * TAU * 2)), (opt.mid ?? 0) - (H[1] + 0.055) * s, (opt.z || 0) - 0.55]; void floor;
   }
 
   /** Where they stand on the stage and which way they turn. */

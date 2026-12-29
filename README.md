@@ -2,9 +2,9 @@
 
 Live projection mapping that listens. Point a projector at your walls, tell Umbra where they are, play techno. It finds the beat, feels the build, and tears the room open on the drop.
 
-Every frame is calculated as it plays. There are no video files anywhere in this project.
+Every frame is drawn as it plays. There are no video files anywhere in this project.
 
-![The show across two walls that meet in a corner](docs/corner.jpg)
+![Twelve dance styles, a crew, and faces as big as the wall](docs/dancers.jpg)
 
 ## Start a show
 
@@ -38,6 +38,8 @@ AirPlay sends a picture of a screen, not a video feed the app can address. So th
 
 ## What it does with your walls
 
+![The show across two walls that meet in a corner](docs/corner.jpg)
+
 You mark four corners per surface. From those Umbra works out the real room: the projector's lens, the angle and distance of each wall, which ones touch, and which way is down. Then it draws one 3D world and lets you look into it through all of the surfaces at once.
 
 ![Three walls and a floor, as the crowd sees them](docs/room.jpg)
@@ -46,9 +48,12 @@ You mark four corners per surface. From those Umbra works out the real room: the
 
 - Objects burst out of one wall, land on your real floor, bounce off each wall at its true angle, and jump back into another
 - Every hop is timed to come down on a beat. Faster music means shorter, quicker hops
+- Hits have weight. Things give a little when they land, friction turns a slide into a spin, bodies knock each other about in mid-air, and the biggest cubes shatter on the drop
 - Dancers and animals leap out onto the floor and back. When the walls shatter, the rubble lands and piles up on the ground
 - Light, shadows, reflections and glow carry on round every corner
 - Changes of scene travel through the room: a dome growing off the floor, a front rolling down the wall and out over the ground, or surface by surface. They last a set number of beats, and get shorter as the energy and speed go up
+
+**Leave parts dark.** Window, door, TV, painting: on the phone, open **Walls**, choose the wall and tap **Black out a part**. Drag it into place and pull its corners. Rectangle or round, up to six per wall. No light lands there. Things bounce off it and hop along its top, ink flows around it, and the dancers move over so it does not hide them.
 
 - 1 to 6 surfaces: rectangles, triangles, hexagons, diamonds, arches, circles, curved walls
 - Corners snap together, and the phone shows a 3D model of your room with the angle at every corner
@@ -75,14 +80,22 @@ With a slow wireless projector it plays early by exactly the delay you set. It e
 
 ## The scenes
 
-![All 23 scenes](docs/scenes.jpg)
+![Every scene](docs/scenes.jpg)
 
-23 worlds. Each has up to a dozen genes (material, stage, crew size, species, twist and so on), and the director re-deals them all night along with palettes, cameras, trails and light along the walls.
+35 worlds. Each has its own genes (cast, costume, fabric, material, species, twist and so on), and the director re-deals them all night along with palettes, cameras, trails and light along the walls.
 
-**Figures:** Colossus, The crew, Visage, The hunt, Leviathan, Medusa
+**Indian:** Temple (Bharatanatyam), Kathak, Garba, Bhangra, Filmi
+**Slow burn:** Tango, Velvet, Oasis, Strut, Duende, Silk, After hours
+**Figures:** The crew, Colossus, Visage, The hunt, Leviathan, Medusa
 **Architecture:** Ricochet, Collapse, Kinetic wall, Cathedral, Hyperloop
 **Matter:** Swarm, Ink, Liquid metal, Growth, Storm, Singularity, Reliquary
 **Light:** Laser cage, Optic, Signal, Seismograph, Rose window
+
+### The dancers
+
+Six people with real anatomy, skin, eyes and hair, all adults, always clothed. They move the way real dancers moved: Temple is danced from recordings of a trained Bharatanatyam dancer, and the two in Tango were recorded together. Umbra finds the beat inside every recording and bends it to yours, so the foot that hit the studio floor hits it on your kick.
+
+On top of that, live and in code: hand gestures, eyes that find the room, hips, spins that speed up as a build climbs, cloth and braids with weight, jewellery that swings, one real lamp with real shadows, and reflections in the floor. The costumes are cut to each body and their patterns are woven by formula, so no two nights are dressed the same.
 
 ## Keys on the stage computer
 
@@ -100,7 +113,7 @@ Flashing light can trigger seizures in some people. **Guest-safe flashing** is o
 ## For developers
 
 ```
-npm test               unit tests: music, geometry, physics, camera scan, director, server
+npm test               unit tests: music, geometry, physics, dancers, camera scan, director, server
 npm run test:browser   the whole product in Chrome (needs playwright and peer)
 npm run build          refresh sw.js after changing any file
 ```
@@ -109,7 +122,10 @@ npm run build          refresh sw.js after changing any file
 js/audio/   brain.js (beat, bars, key, build, drop), input.js, demo.js (the track)
 js/map/     geometry.js (corners to 3D room), physics.js (what bounces off it), scan.js (camera calibration)
 js/render/  engine.js (frame, trails, bloom, warp), gl.js, lib.glsl.js
-js/scenes/  the 23 worlds, and figures.js (skeletons and choreography)
+js/people/  the dancers: rig, motion, cloth, wardrobe, styles, sets, skin and light
+js/scenes/  the 35 worlds
+people/     bodies, textures and movement, ready to load (about 8 MB)
+tools/people/  how those files were made
 js/show/    director.js, signal.js (sound to light), palette.js, state.js
 js/core/    link.js (phone to stage), math.js
 ```
@@ -118,4 +134,4 @@ A scene is one object: a GLSL function that returns light for a ray, the moods i
 
 When the app is hosted online, the phone and the stage are introduced by the public PeerJS broker and then talk to each other directly. With `server.mjs`, everything stays on your own Wi-Fi.
 
-MIT licence. Uses PeerJS and qrcode-generator (MIT) and the Archivo typeface (OFL).
+MIT licence for the code. Bodies, movement, fonts and libraries by others are listed in [CREDITS.md](CREDITS.md).

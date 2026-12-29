@@ -14,7 +14,9 @@ let eng; window.DBG = true;
 import { pack, image } from '../js/people/load.js';
 /** People arrive over the network: wait for them, and for their shaders. */
 window.people = async (eng, scene) => { const s = byId[scene]; if (!s.company) return; const { Company } = await import("../js/people/draw.js"); const { HEAD } = await import("../js/render/lib.glsl.js"); const co = (eng.library.company ||= new Company(eng.gpu, HEAD)); for (const p of co.all) { p.finish(); if (p.failed) window.fail = p.log; } const { packs, images } = s.company(); await Promise.all([...packs.map((p) => pack(p).promise), ...images.map((p) => image(p).promise)]); };
-window.ids = SCENES.map(s => s.id);
+window.ids = SCENES.map(s => s.id); window.eng = () => eng;
+/** Take the GPU away for a moment and give it back. */
+window.pull = async () => { const x = eng.gpu.gl.getExtension('WEBGL_lose_context'); const wait = (ev) => new Promise((r) => canvas.addEventListener(ev, r, { once: true })); const a = wait('webglcontextlost'); x.loseContext(); await a; await new Promise((r) => setTimeout(r, 100)); const b = wait('webglcontextrestored'); x.restoreContext(); await b; await new Promise((r) => setTimeout(r, 50)); };
 window.room = (w, h, surfaces, opts) => { canvas.width = w; canvas.height = h; eng ||= new Engine(canvas); window.crowd = !!opts?.crowd; eng.setRoom(surfaces ? surfaces.map((c, i) => makeSurface(c.corners || c, { id: 's' + i, ...(c.extra || {}) })) : [makeSurface([[0,0],[1,0],[1,1],[0,1]], { id: 'main' })], opts); return { eye: eng.room.eye, focal: eng.room.focal }; };
 /** Listen to the track up to `t`, warming the simulation with real frames, then hold the last frame. */
 window.shot = async (job) => { window.job = job; const { scene, t = 12, frames = 2, dt = 1 / 30, genes, seed = 0.42, scheme = 'fireice', q = 1, over = [0, 0, 0, 0], post = {}, cam, trail = 0, pre = 0, from, mix = 1, wipe = 0, wipeDir, wipeAt } = job;
@@ -55,6 +57,9 @@ function tickRun(draw) {
   if (draw) eng.render(r.sig, look); else if (look.layer.scene === 'ricochet') { eng.frame++; eng.drawLayer(look.layer, 'A', r.sig, {}, true); }
   return look;
 }
+/** For films: call a scene at a chosen moment, in a chosen light. */
+window.cue = ({ scene, scheme, seed, genes, show = {} }) => { const r = run; Object.assign(r.show, show); if (scheme) r.show.scheme = scheme; if (scene) { r.dir.command('scene', { id: scene, now: true }); if (seed !== undefined || genes) { const l = r.dir.makeLayer(scene); if (seed !== undefined) l.seed = seed; if (genes) for (const k in genes) { l.genes[k] = genes[k]; if (l.goal) l.goal[k] = genes[k]; } r.dir.request.layer = l; } } };
+window.plan = () => run.tr.plan.sections.map((x) => [x.name, x.start]);
 window.advance = (n, grab) => {
   let look; const out = [];
   for (let k = 0; k < n; k++) { look = tickRun(true); if (grab) { const c2 = window.c2 ||= document.createElement('canvas'); c2.width = canvas.width; c2.height = canvas.height; c2.getContext('2d').drawImage(canvas, 0, 0); out.push(c2.toDataURL('image/jpeg', 0.93)); } }

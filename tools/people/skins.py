@@ -62,9 +62,13 @@ def main():
     nails = np.clip((.2 - img[..., 5]) / .06, 0, 1) * ~head
     sole = np.clip((floor + .32 - X[..., 1]) / .1, 0, 1)                         # alta: red along the edge of the foot
     nose = J['head'][1] + .1; mouth = np.array([0, *(np.array([p[lips > .7][:, 1].mean(), p[lips > .7][:, 2].mean()]))])
-    ax = np.abs(X[..., 0]); jaw = np.clip((mouth[1] + .17 + ax * .62 - X[..., 1]) / .1, 0, 1) * np.clip((X[..., 2] - (J['head'][2] + .02)) / .18, 0, 1) * np.clip((X[..., 1] - (mouth[1] - .85)) / .22, 0, 1)
-    beard = jaw * head * (1 - m_lip) * (1 - np.clip(1 - np.hypot(ax / .16, (X[..., 1] - mouth[1] + .13) / .035), 0, 1) * .5)
-    m3 = np.where(head, beard, np.maximum(nails, sole))
+    ax = np.abs(X[..., 0]); dy = X[..., 1] - mouth[1]; back = np.clip((J['head'][2] + .62 - X[..., 2]) / .5, 0, 1)
+    # a trimmed beard: moustache, a dip at the corner of the mouth, then the cheek line climbing to the sideburn
+    line = np.where(ax < .3, .2 - .35 * ax, .095 + 1.5 * np.clip(ax - .34, 0, 1) ** 2) + .62 * back ** 1.6
+    jaw = np.clip((line - dy) / .17 + .5, 0, 1) * np.clip((X[..., 2] - (J['head'][2] + .06)) / .14, 0, 1) * np.clip((dy + 1.12) / .26, 0, 1); jaw = jaw * jaw * (3 - 2 * jaw)
+    patch = np.clip(1 - np.hypot((ax - .13) / .1, (dy + .15) / .06), 0, 1)                                       # thinner either side of the soul patch
+    face = (X[..., 1] > J['head'][1] - 1.2) & (ax < 1); beard = jaw * face * (1 - m_lip) * (1 - .6 * patch)
+    m3 = np.where(face, beard, np.maximum(nails, sole))
     # where hair grows: soft at the forehead and temples, so a hairline never looks like a cap
     rel = X - J['head']; el = J['eye.L']; fr = np.clip(rel[..., 2] / .9, -1, 1); line = el[1] + .56 - .62 * np.clip(ax - .3, 0, 1) - 1.25 * np.clip(.46 - fr, 0, 1)
     rnd = np.random.default_rng(3).normal(size=(N, N)).astype(np.float32)[..., None]; streak = box(rnd, 1)[..., 0]; streak /= streak.std()

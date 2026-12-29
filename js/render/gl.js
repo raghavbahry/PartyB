@@ -34,7 +34,7 @@ export class GPU {
     this.name = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'GPU';
     gl.disable(gl.DITHER);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    this.programs = new Set();
+    this.programs = new Set(); this.aniso = null;
     this.black = this.texture(1, 1, { data: new Uint8Array([0, 0, 0, 255]), format: 'rgba8' });
   }
 
