@@ -21,13 +21,13 @@ const WARM = { 1: [1, 0.84, 0.66], 3: [1, 0.88, 0.76], 4: [1, 0.76, 0.52], 6: [1
 function make(id, name, about, roles, traits, extra = {}) {
   const S = STYLES[id];
   return {
-    id, name, about, roles, traits, shader: 'people', grounded: true, solid: true, ...extra,
+    id, name, about, roles, traits, shader: 'people', grounded: true, solid: true, glow: 0.42, colour: 0.5, ...extra,
     company: () => needs(id), loaded: () => fetchPeople(id),
     step(ctx) {
       const { store, sig, dt, g, room } = ctx, n = needs(id); store.ok = false; const got = gather(n.packs, n.images); if (!got) { fetchPeople(id); return; }
       const co = (ctx.library.company ||= new Company(ctx.gpu, ctx.head)); if (!co.ready()) return; store.co = co;
       const t = (store.troupe ||= new Troupe(id, got, ctx.seed)), F = room.floor; // on a real floor they step out of the wall and onto it
-      const floor = F ? F.y : -0.93, z = F ? clamp(F.z0 + (F.z1 - F.z0) * 0.36, -0.2, 1.2) : 0.05;
+      const floor = F ? F.y : -0.87, z = F ? clamp(F.z0 + (F.z1 - F.z0) * 0.36, -0.2, 1.2) : 0.05;
       t.step(sig, dt, g, floor, { wide: F ? (F.x1 - F.x0) / 2 : ctx.wide, z, x: F ? (F.x0 + F.x1) / 2 : 0, squeeze: 1 }); store.floor = floor; store.z = z; store.x = F ? (F.x0 + F.x1) / 2 : 0; store.scroll = (store.scroll || 0) + dt * (S.scroll || 0) * (sig.bpm || 120) / 120; store.ok = true;
     },
     prepare(ctx) {

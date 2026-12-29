@@ -180,12 +180,11 @@ def main():
         P = M(p); N = vnormals(P, T)
         # what a costume covers is made smooth in the body itself, so it can never show through one
         jy = lambda n: M(p[base.meta['joints'][heads[n]]].mean(0)); hidden = np.zeros(len(P))
-        for sg in (1, -1):
-            c = used[(P[used][:, 1] > jy('spine02')[1]) & (P[used][:, 1] < jy('spine01')[1] + .09) & (P[used][:, 0] * sg > .02) & (np.abs(P[used][:, 0]) < .15)]
-            tip = P[c[np.argmax(P[c][:, 2])]]; hidden = np.maximum(hidden, np.clip(1.6 - np.linalg.norm(P - tip, axis=1) / .026, 0, 1))
+        for side in 'LR':
+            tip = M(p[base.meta['joints'][f'breast.{side}____tail']].mean(0)); r = np.linalg.norm(P - tip, axis=1); hidden = np.maximum(hidden, np.clip((.062 - r) / .028, 0, 1))
         cy = jy('upperleg01.L')[1]; hidden = np.maximum(hidden, np.clip((cy + .01 - P[:, 1]) / .03, 0, 1) * np.clip((P[:, 1] - cy + .13) / .04, 0, 1) * np.clip((.045 - np.abs(P[:, 0])) / .02, 0, 1))
-        for _ in range(40):
-            P[used] += ((smooth_step(P, E, deg) - P) * (hidden * .8)[:, None])[used]
+        for _ in range(140):
+            P[used] += ((smooth_step(P, E, deg) - P) * (hidden * .9)[:, None])[used]
         N = vnormals(P, T)
         expr = {}
         for name, mix in spec['faces'].items():
@@ -203,6 +202,8 @@ def main():
         arm = np.where(e1 < 1, e1 * .5, .5 + np.maximum(e2, 0) * .5)
         ia = [i for i, n in enumerate(KEEP) if any(n.startswith(x) for x in ('upperarm', 'lowerarm', 'wrist', 'metacarpal', 'finger'))]
         aw = np.clip(W[:, ia].sum(1) * 1.6, 0, 1); arm = -.25 * (1 - aw) + arm * aw
+        for _ in range(5):
+            arm[used] = (arm * .4 + .6 * smooth_step(arm[:, None], E, deg)[:, 0])[used]
         hy, ky, fy = L['upperleg01'][1], L['lowerleg01'][1], L['foot'][1]
         leg = np.where(P[:, 1] > ky, (hy - P[:, 1]) / (hy - ky) * .5, .5 + (ky - P[:, 1]) / (ky - fy) * .5)
         leg = np.where(aw > .4, -.5, leg)

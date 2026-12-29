@@ -389,11 +389,14 @@ export class Engine {
       g.blend(null);
     }
     g.bind(null);
-    this.pGrade.use({ ...common, uSeed: 0.5, uImg: out.img, uGlow: out.bloom[0], uGrade: [post.exposure, post.saturation, post.contrast, post.bloom], uMaster: [look.master, look.flash, look.strobe, look.gamma || 2.2], uGrain: post.grain, uRaw: test ? 1 : 0 });
+    this.pGrade.use({ ...common, uSeed: 0.5, uImg: out.img, uGlow: out.bloom[0], uGrade: [post.exposure, 1 + (post.saturation - 1) * this.mixOf(look, 'colour'), post.contrast, post.bloom * this.mixOf(look, 'glow')], uMaster: [look.master, look.flash, look.strobe, look.gamma || 2.2], uGrain: post.grain, uRaw: test ? 1 : 0 });
     g.quad();
     if (look.mark) { g.blend('alpha'); this.pMark.use({ uAt: look.mark, uPx: [this.canvas.width, this.canvas.height], uT: sig.time }); g.quad(); g.blend(null); }
     if (this.frame % 60 === 0) for (const [k, s] of this.stores) if (this.frame - s.seen > 90) { byId[s.scene].dispose?.({ gpu: g, store: s.store }); this.stores.delete(k); }
   }
+
+  /** A scene may ask for less glow or colour than the show in general; blends across a transition. */
+  mixOf(look, key) { const a = byId[look.layer.scene]?.[key] ?? 1, b = look.from ? byId[look.from.scene]?.[key] ?? 1 : a; return b + (a - b) * (look.from ? look.mix : 1); }
 
   /** Turn the director's idea of a transition into this room's geometry. */
   front(look, v) {
