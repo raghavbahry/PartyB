@@ -101,7 +101,7 @@ export const STYLES = {
     cast: (R, L) => [{ who: pick(R, ['lena', 'asha']), tone: 'olive', silk: L.silk, heels: 0.35, hair: 'hair_bun', dangle: true, kohl: 1, lips: 1, lip: [0.46, 0.006, 0.015], home: [0, 0], wear: wearDuende }],
   },
   silk: { // contemporary, barefoot, on black water
-    set: 11, tempo: 0.62, snap: 0.15, phrase: 8, takes: list('modern18', 'modern7', 'modern2', 'modern4', 'adagio22', 'adagio12', 'adagio10', 'whirl', 'modern11'), gaze: 0.2, smile: 0.12, lids: 0.3, travel: 0.8, ripple: 0.4, wind: 0.9, shapes: [['ballet', 'ballet'], ['soft', 'ballet']], handEvery: 8, melt: 2.4,
+    set: 11, tempo: 0.62, snap: 0.15, phrase: 8, takes: list('modern18', 'modern7', 'modern2', 'modern4', 'adagio22', 'adagio12', 'adagio9', 'whirl', 'modern11'), gaze: 0.2, smile: 0.12, lids: 0.3, travel: 0.8, ripple: 0.4, wind: 0.9, shapes: [['ballet', 'ballet'], ['soft', 'ballet']], handEvery: 8, melt: 2.4,
     look: (R) => ({ silk: pick(R, [C.ivory, C.crimson, C.champagne, C.midnight, C.violet]) }),
     cast: (R, L) => { const two = R() < 0.4; return (two ? ['lena', 'zuri'] : [pick(R, ['lena', 'asha', 'zuri'])]).map((who, k) => ({ who, tone: { lena: 'fair', asha: 'honey', zuri: 'deep' }[who], silk: [k ? C.ivory : L.silk], glow: 0.8, home: two ? [(k - 0.5) * 1.7, -k * 0.2] : [0, 0], lag: k * 2, hair: who === 'zuri' ? 'hair_bun' : 'hair_long', kohl: 0.6, lips: 0.6, wear: wearSilk })); },
   },

@@ -24,17 +24,26 @@ function clearSpot(room, wide, homes, floor) {
   let best = 0, bs = 1e9; for (let i = -24; i <= 24; i++) { const x = (i / 24) * wide * 0.85; let s = Math.abs(x) * 0.12; for (const h of homes) { const l = h + x - 0.36, r = h + x + 0.36; for (const q of holes) s += Math.max(0, Math.min(r, q[1]) - Math.max(l, q[0])) * Math.min(1.6, Math.max(0.1, floor + 1.6 - q[2])); s += Math.max(0, Math.abs(h + x) + 0.3 - wide) * 1.5; } if (s < bs - 1e-6) { bs = s; best = x; } } return best;
 }
 
+const giant = (S, room) => (room.floor ? Math.min(S.scale, ((room.bounds?.hi[1] ?? 1) - room.floor.y - 0.12) / 1.86) : S.scale);
+
 function make(id, name, about, roles, traits, extra = {}) {
-  const S = STYLES[id];
+  const S = STYLES[id], build = (ctx, got, size = S.giant ? giant(S, ctx.room) : undefined) => Object.assign(new Troupe(id, got, ctx.seed, ctx.g, size), { size });
+  const curtain = (ctx, got, size) => { const w = ctx.store.ready, t = w && w.size === size ? w : build(ctx, got, size); ctx.store.ready = ctx.store.work = null; t.enter(); return t; };
   return {
-    id, name, about, roles, traits, shader: 'people', grounded: true, solid: true, glow: 0.42, colour: 0.5, ...extra,
+    id, name, about, roles, traits, shader: 'people', grounded: true, solid: true, mesh: true, glow: 0.42, colour: 0.5, ...extra,
     company: () => needs(id), loaded: () => fetchPeople(id),
+    /** Backstage: a slice of the work per frame, so nothing stutters when they walk on. */
+    prime(ctx) {
+      const { store, library, gpu, head } = ctx; if (store.troupe || !fetchPeople(id)) return; const co = (library.company ||= new Company(gpu, head)); if (!co.ready()) return;
+      if (!store.work) { const n = needs(id), got = gather(n.packs, n.images); store.work = (function* () { for (const p of n.packs) if (got[p].joints && Array.isArray(got[p].joints[0])) { co.mesh(got[p], got.rig); yield; } for (const i of n.images) { co.picture(i, got[i]); yield; } const t = build(ctx, got); while (t.next()) yield; store.ready = t; })(); }
+      if (!store.ready) store.work.next();
+    },
     step(ctx) {
       const { store, sig, dt, g, room } = ctx, n = needs(id); store.ok = false; const got = gather(n.packs, n.images); if (!got) { fetchPeople(id); return; }
       const co = (ctx.library.company ||= new Company(ctx.gpu, ctx.head)); if (!co.ready()) return; store.co = co;
       const F = room.floor; if (S.giant && store.giantFor !== room) { store.giantFor = room; store.troupe = null; } // on a real floor they step out of the wall and onto it
       // A giant with no floor to stand on is seen from the hips up. With one, it fills the wall from floor to ceiling.
-      const size = S.giant ? (F ? Math.min(S.scale, ((room.bounds?.hi[1] ?? 1) - F.y - 0.12) / 1.86) : S.scale) : undefined, t = (store.troupe ||= new Troupe(id, got, ctx.seed, ctx.g, size));
+      const size = S.giant ? giant(S, room) : undefined, t = (store.troupe ||= curtain(ctx, got, size));
       const floor = F ? F.y : S.giant ? 0.9 - 1.8 * S.scale : -0.87, z = F ? clamp(F.z0 + (F.z1 - F.z0) * 0.36, -0.2, 1.2) : 0.05;
       if (store.spotFor !== room) { store.spotFor = room; store.shift = clearSpot(room, F ? (F.x1 - F.x0) / 2 : ctx.wide, t.figs.map((f) => f.home[0]), floor); } store.dx = store.dx === undefined ? store.shift : damp(store.dx, store.shift, 1.5, dt); const cx = (F ? (F.x0 + F.x1) / 2 : 0) + store.dx;
       t.step(sig, dt, g, floor, { wide: F ? (F.x1 - F.x0) / 2 : ctx.wide, z, x: cx, squeeze: 1, mid: 0.05 }); store.floor = floor; store.z = z; store.x = cx; store.scroll = (store.scroll || 0) + dt * (S.scroll || 0) * (sig.bpm || 120) / 120; store.ok = true;

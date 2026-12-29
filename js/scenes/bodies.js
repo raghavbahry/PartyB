@@ -1,10 +1,10 @@
-// Figures: the colossus, the crew, the hunt, the serpent. One renderer, any
-// skeleton. Materials, stage and lighting are genes, so a "dancer" can be liquid
-// chrome in front of a light wall tonight and an x-ray in fog ten minutes later.
+// Animals: the hunt and the serpent. One ray-marched renderer, any skeleton. Materials,
+// stage and lighting are genes, so a pack can be liquid chrome in front of a light wall
+// tonight and an x-ray in fog ten minutes later. (People live in people.js.)
 
-import { clamp, fract, lerp, smoothstep } from '../core/math.js';
+import { clamp, fract, smoothstep } from '../core/math.js';
 import { RAY } from '../render/lib.glsl.js';
-import { MAX_BONES, SPECIES, beast, danceAt, human, packBones, serpent } from './figures.js';
+import { MAX_BONES, SPECIES, beast, packBones, serpent } from './figures.js';
 
 const GLSL = `
 uniform vec4 uB[${MAX_BONES * 2}];
@@ -213,13 +213,6 @@ vec3 scene(){
 
 const styleOf = (g, list) => list[Math.min(list.length - 1, Math.floor(g * list.length))];
 
-/** 0 inside the wall, 1 out on the real floor: a leap every `span` beats. */
-function leap(beat, span, share = 0.55, hop = 1) {
-  const x = fract(beat / span) * span, on = clamp(x / hop), off = clamp((x - span * share) / hop), k = smoothstep(0, 1, on) - smoothstep(0, 1, off);
-  const air = (t) => 4 * t * (1 - t);
-  return { out: k, lift: Math.max(on < 1 ? air(on) : 0, off > 0 && off < 1 ? air(off) : 0) };
-}
-
 /** Shared uniform packing for any set of figures. */
 function pack(store, figs) {
   store.bones ||= new Float32Array(MAX_BONES * 8);
@@ -237,63 +230,6 @@ function pack(store, figs) {
   });
   return { uB: store.bones, uFN: Math.min(8, figs.length), uFP: FP, uFI: FI, uFC: FC, uFY: FY, uNear: near };
 }
-
-export const colossus = {
-  id: 'colossus', name: 'Colossus', shader: 'bodies', glsl: GLSL,
-  about: 'A giant in the room, reaching out of the wall',
-  roles: { break: 1, build: 0.8, drop: 0.7, intro: 0.5 }, rare: true, grounded: true,
-  traits: { scale: 1, detail: 0.7, motion: 0.3, light: 0.4, organic: 1 },
-  prepare(ctx) {
-    const { sig, g, store, seed } = ctx;
-    const slow = sig.state === 'drop' || sig.state === 'peak';
-    const pose = danceAt(sig.beat, seed, { mood: 'slow', every: slow ? 4 : 8, snap: slow ? 0.35 : 0.8, energy: 0.5 });
-    // Breathing, and hands that open as the tension climbs.
-    pose.lean += 0.03 * Math.sin(sig.beat * 0.39) + 0.1 * sig.tension;
-    const body = human(pose, { fingers: lerp(0.75, 0.08, sig.tension), bulk: 0.96 + 0.14 * g[8] });
-    const fl = ctx.room.floor;
-    // On a mapped floor the giant stands on it, one stride out of the wall by the drop.
-    const s = fl ? 1.12 + 0.1 * g[2] : 1.55 + 0.85 * g[2];
-    const y = fl ? fl.y : -1.25 * s * (0.72 + 0.12 * g[3]);
-    const z = fl ? lerp(-0.7, Math.min(0.5, fl.z1 * 0.35), Math.max(sig.tension, sig.dropFade(9))) : -0.95 - 0.25 * s;
-    return {
-      ...pack(store, [{ body, at: [0, y, z], scale: s, tint: g[4] }]),
-      uMelt: 0.036, uWrap: 0,
-      uStage: [fl ? fl.y : -60, -4.2, styleOf(g[0], [0, 1, 4, 0, 5, 1, 2, 3]), styleOf(g[1], [0, 4, 3, 0, 2, 4])],
-    };
-  },
-};
-
-export const dancers = {
-  id: 'dancers', name: 'The crew', shader: 'bodies', glsl: GLSL,
-  about: 'A troupe that hits every beat together',
-  roles: { groove: 1, peak: 1, drop: 0.9, build: 0.5 }, grounded: true,
-  traits: { scale: 0.5, detail: 0.6, motion: 0.9, light: 0.6, organic: 1 },
-  prepare(ctx) {
-    const { sig, g, store, seed, wide } = ctx;
-    const hot = sig.state === 'drop' || sig.state === 'peak' || sig.energy > 0.75;
-    const o = { mood: hot ? 'peak' : 'groove', every: g[5] < 0.3 ? 2 : 1, snap: hot ? 0.34 : 0.5, energy: 0.55 + 0.45 * sig.energy };
-    const a = human(danceAt(sig.beat, seed, o));
-    const canon = g[6] < 0.45 ? 0 : g[6] < 0.75 ? 0.5 : 1; // the back row answers late
-    const b = canon ? human(danceAt(sig.beat - canon, seed, o)) : human(danceAt(sig.beat, seed + 0.31, o));
-    const n = [3, 5, 7, 1, 5, 3][Math.floor(g[2] * 5.99)];
-    const gap = Math.min(0.92, (wide * 0.92) / Math.max(1, (n - 1) / 2));
-    const figs = [], fl = ctx.room.floor, base = fl ? fl.y : -0.98;
-    for (let i = 0; i < n; i++) {
-      const k = i - (n - 1) / 2, row = Math.abs(k);
-      // With a real floor they jump out of the wall onto it, dance there, and jump back.
-      const j = fl ? leap(sig.beat - row, 16) : { out: 0, lift: 0 }, z = -0.75 - ((g[7] < 0.6) ? row : (n - 1) / 2 - row) * 0.38;
-      figs.push({
-        body: Math.round(row) % 2 ? b : a, flip: k < 0,
-        at: [k * gap, base + 0.32 * j.lift, lerp(z, clamp((fl?.z1 || 0) * 0.55, 0.3, 1.05) - row * 0.14, j.out)], scale: (n === 1 ? 1.12 : 1.02 - 0.03 * row) * (fl ? 0.84 : 1), // small enough that raised hands stay on the wall behind
-        tint: g[4] + row * 0.07,
-      });
-    }
-    return {
-      ...pack(store, figs), uMelt: 0.034, uWrap: 0,
-      uStage: [base, -4.4, styleOf(g[0], [0, 5, 2, 3, 0, 5, 1, 4]), styleOf(g[1], [1, 3, 2, 4, 0, 1, 3])],
-    };
-  },
-};
 
 export const hunt = {
   id: 'hunt', name: 'The hunt', shader: 'bodies', glsl: GLSL,

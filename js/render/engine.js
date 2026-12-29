@@ -66,6 +66,19 @@ void main(){
   if (any(isnan(c)) || any(isinf(c))) outColor = vec4(0., 0., 0., 1.);
 }`;
 
+/**
+ * Settles the picture over time: each frame samples a different point inside every pixel,
+ * and history is kept only where it still agrees with its surroundings, so edges go
+ * smooth while strobes and cuts stay instant.
+ */
+const SETTLE = `#version 300 es
+precision highp float; precision highp sampler2D; in vec2 vUV; out vec4 o; uniform sampler2D uS, uOld; uniform vec2 uUse, uT; uniform float uKeep;
+vec3 f(vec3 c){ return c / (1. + max(c.r, max(c.g, c.b))); } vec3 g(vec3 c){ return c / max(1. - max(c.r, max(c.g, c.b)), .015); }
+vec3 y(vec3 c){ return vec3(dot(c, vec3(.25, .5, .25)), dot(c, vec3(.5, 0., -.5)), dot(c, vec3(-.25, .5, -.25))); } vec3 r(vec3 c){ return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+void main(){
+  vec2 u = vUV * uUse; vec3 m = vec3(0.), s = vec3(0.), c = vec3(0.); for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec3 q = y(f(textureLod(uS, clamp(u + vec2(i, j) * uT, uT * .5, uUse - uT * .5), 0.).rgb)); m += q; s += q * q; if (i == 0 && j == 0) c = q; }
+  m /= 9.; s = sqrt(max(s / 9. - m * m, 0.)); vec3 h = y(f(textureLod(uOld, u, 0.).rgb)), lo = m - s * 1.15, hi = m + s * 1.15; vec3 k = clamp(h, lo, hi); float off = length(h - k); o = vec4(g(clamp(r(mix(c, k, uKeep * exp(-off * 5.))), 0., .985)), 1.); }`;
+
 const POST = `#version 300 es
 precision highp float; precision highp sampler2D; in vec2 vUV; out vec4 o; uniform sampler2D uS; uniform vec2 uT; uniform float uFirst;`;
 const DOWN = `${POST}
@@ -154,6 +167,7 @@ export class Engine {
     const g = this.gpu;
     this.library = {}; this.scenePrograms = new Map(); this.stores = new Map(); this.surf = new Map();
     this.pCombine = g.program(COMBINE, undefined, 'combine');
+    this.pSettle = g.program(SETTLE, undefined, 'settle');
     this.pDown = g.program(DOWN, undefined, 'bloom down');
     this.pUp = g.program(UP, undefined, 'bloom up');
     this.pFinal = g.program(FINAL, WARP_VS, 'warp');
@@ -253,7 +267,7 @@ export class Engine {
     }
     for (const [id, s] of this.surf) if (!live.has(id)) { this.release(s); this.surf.delete(id); }
   }
-  release(s) { if (!s) return; [s.A, s.B, s.fb].forEach((t) => this.gpu.free(t)); }
+  release(s) { if (!s) return; [s.A, s.B, s.fb, s.hist].forEach((t) => this.gpu.free(t)); }
   /** The projector image in HDR, plus its glow pyramid. */
   output() {
     const g = this.gpu, w = this.canvas.width, h = this.canvas.height;
@@ -319,6 +333,9 @@ export class Engine {
     return s;
   }
 
+  /** Let the next scene get ready a little at a time while this one plays. */
+  prime(layer) { const s = layer && byId[layer.scene]; if (!s?.prime || this.lost || !this.roomCtx) return; const st = this.layerState(layer); s.prime({ gpu: this.gpu, g: layer.genes, seed: layer.seed, store: st.store, room: this.roomCtx, wide: this.wide, library: this.library, head: HEAD }); }
+
   /** Move a scene's simulation on without drawing it (used by tests to skip ahead). */
   drawLayer(layer, slot, sig, common, dry = false) {
     const g = this.gpu, scene = byId[layer.scene], st = this.layerState(layer), p = this.program(scene);
@@ -337,9 +354,13 @@ export class Engine {
       const part = { fbo: T.fbo, tex: T.tex, rb: T.rb, w, h };
       s[`use${slot}`] = [w / s.w, h / s.h];
       const seed = this.routing === 'solo' ? layer.seed + v.index * 0.137 : layer.seed;
-      const u = { ...common, ...this.viewUniforms(v), uRes: [w, h], uSeed: seed, uG: layer.genes, ...extra };
+      const calm = slot === 'A' && !scene.mesh && !scene.particles && !scene.crisp && this.pSettle.ready(), n = this.frame % 8 + 1, hal = (b) => { let f = 1, r = 0, i = n; while (i) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r - 0.5; };
+      const u = { ...common, ...this.viewUniforms(v), uJit: calm ? [(hal(2) * 0.9) / w, (hal(3) * 0.9) / h] : [0, 0], uRes: [w, h], uSeed: seed, uG: layer.genes, ...extra };
       if (scene.before) Object.assign(u, scene.before({ ...ctx, common: u }, part, v));
       g.bind(part); p.use(u); g.quad();
+      if (calm) { // blend with what was here a moment ago, then hand the settled picture on
+        const old = s.hist && s.histKey === layer.key && s.histW === w; s.hist ||= g.pingpong(s.w, s.h); g.bind({ fbo: s.hist.write.fbo, w, h }); this.pSettle.use({ uS: T, uOld: old ? s.hist.read : T, uUse: s[`use${slot}`], uT: [1 / s.w, 1 / s.h], uKeep: old && sig.dt > 0 ? Math.pow(0.82, Math.min(sig.dt * 60, 4)) : 0 }); g.quad(); s.hist.swap(); s.histKey = layer.key; s.histW = w; s.settled = s.hist.read;
+      } else if (slot === 'A') s.settled = null;
       if (scene.after) { ctx.common = { ...u }; scene.after(ctx, part, v, [s.w, s.h]); }
     }
     return true;
@@ -364,7 +385,7 @@ export class Engine {
           const s = this.surf.get(v.id), vu = this.viewUniforms(v);
           g.bind(s.fb.write);
           this.pCombine.use({
-            ...common, ...vu, uSeed: look.layer.seed, uA: s.A, uB2: hasB ? s.B : null, uPrev: s.fb.read, uUseA: s.useA || [1, 1], uUseB: s.useB || [1, 1],
+            ...common, ...vu, uSeed: look.layer.seed, uA: s.settled || s.A, uB2: hasB ? s.B : null, uPrev: s.fb.read, uUseA: s.useA || [1, 1], uUseB: s.useB || [1, 1],
             uTexA: [s.w * (s.useA?.[0] || 1), s.h * (s.useA?.[1] || 1)], uHasB: hasB ? 1 : 0, uMix: look.mix, uWipe: look.wipe || 0, ...this.front(look, v), uDecay: Math.pow(post.trail, k), uZoom: post.zoom * k, uSpin: post.spin * k,
             uSharp: (s.useA?.[0] || 1) < 0.98 ? 0.55 : 0, uOver: look.over, uLampP: lamp,
           });

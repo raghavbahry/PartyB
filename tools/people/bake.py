@@ -270,6 +270,7 @@ def main():
             if slot.startswith('fit') and hide is not None and len(hide):  # skin under a tailored outfit is dropped so it can never poke through
                 gone = np.zeros(len(P), bool); gone[hide[hide < len(P)].astype(np.int64)] = True
                 left = idx[~gone[vi][idx].any(1)]; b.add(slot + '.skin', cache_order(left).astype(np.uint16), 3)
+                shod = idx[~(gone | (P[:, 1] < J['foot.L'][1] + .02))[vi][idx].any(1)]; b.add(slot + '.shod', cache_order(shod).astype(np.uint16), 3)   # and with shoes on, no feet either
             info.update(item=item, tris=int(len(pi))); parts[slot] = info
         meta = {'name': who, 'joints': [[round(float(x), 5) for x in J[n]] for n in KEEP], 'tails': [[round(float(x), 5) for x in Jt[n]] for n in KEEP],
                 'height': round(float(P[used][:, 1].max()), 4), 'crotch': round(float(crotch), 4), 'neck': round(float(neck), 4), 'parts': parts, 'scale': S, 'male': bool(spec.get('male'))}

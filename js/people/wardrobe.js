@@ -66,8 +66,13 @@ export class Jewels {
   rose({ at, n = 3 }) { const R = rng(5); for (let k = 0; k < n; k++) { const c = V.add(at, [k * 0.018 - 0.01, -k * 0.026, -k * 0.012]); for (let i = 0; i < 16; i++) { const a = i * 2.4, r = 0.004 + 0.0013 * i; this.add('petal', V.add(c, [Math.cos(a) * r * 0.5, Math.sin(a) * r * 0.9, r * 0.2]), { up: [Math.cos(a) * 0.6, Math.sin(a), 0.5 + R() * 0.3], s: [0.012, 0.013 + 0.0004 * i, 0.004], kind: 10 }); } } return this; }
 }
 
+/** Fewer points in every sheet when there are many dancers; the drawing stays as fine. */
+let fineness = 1;
+export const setFineness = (k) => { fineness = k; };
+
 /** A skirt cut to the waist it is pinned on. `slit` (an angle) leaves it open there. */
 export function skirt(t, { waist = 0.3, drop = 0.85, hem = 3.2, cols = 48, rows = 14, pleats = 26, depth = 0.012, sharp = 0.8, slot = 1, sheer = 0, border = 1, slit = null, curve = 1, flare = 0.0, scale, air, weight, gather = 1.35, fringe = 0, stiff, off = 0.008, carry, swell, fine, volume = 0.5, wrap = 0.75, pad = 0.008 }) {
+  const asked = [cols * 5, rows * 4]; cols = Math.max(28, Math.round((cols * fineness) / 2) * 2); rows = Math.max(7, Math.round(rows * fineness)); fine ||= asked;
   const y = t.y(waist), ring = slit === null, pins = [], angles = [], lift = []; let girth = 0; const pts = [];
   for (let c = 0; c < cols; c++) { const a = ring ? (c / cols) * TAU : slit + (c / (cols - 1)) * (TAU + wrap), q = t.around(y - 0.012 * Math.cos(a), a), over = ring ? 0 : 0.012 * Math.max(0, (a - slit - TAU + wrap * 0.4) / (wrap * 1.4)), p = V.add(q.p, V.mul(q.n, off + over)); pts.push(p); angles.push(a); lift.push(over); pins.push({ i: c, ...t.pin(q.i), v: p }); }
   pts.forEach((p, c) => { if (ring || c) girth += V.len(V.sub(p, pts[(c + cols - 1) % cols])); });
@@ -82,9 +87,10 @@ export function flounce(on, row, { drop = 0.3, hem = 4, rows = 7, pleats = 48, d
 }
 /** A length of fabric hanging from pins. `pins(c, r)` returns a pin or null. */
 export function sash({ cols = 7, rows = 26, wide = 0.4, long = 1.6, pin, slot = 2, sheer = 0.7, border = 2, scale, air = 0.5, weight = 0.7, bunch = 0.4, pleats = 6, depth = 0.006, damp }) {
+  const asked = [cols * 5, rows * 4]; rows = Math.max(12, Math.round(rows * fineness)); if (fineness < 0.9) cols = Math.min(cols, 5);
   const pins = []; for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const p = pin(c, r, cols, rows); if (p) pins.push({ i: r * cols + c, ...p }); }
   const C = new Cloth({ cols, rows, ring: false, width: (u) => wide * (bunch + (1 - bunch) * Math.min(1, u * 5)), drop: long, pins, scale, air, weight, stiff: 0.12, carry: 0, pad: 0.014, damp });
-  return { sim: C, cols, rows, ring: false, slot, sheer, border, fringe: 0, pleat: [pleats, depth, 1, 0], size: [wide, long], fine: [cols * 5, rows * 4], kind: 'sash' };
+  return { sim: C, cols, rows, ring: false, slot, sheer, border, fringe: 0, pleat: [pleats, depth, 1, 0], size: [wide, long], fine: asked, kind: 'sash' };
 }
 
 /** Hands. Thumb first; 0 is straight, 1 a fist; negatives bend back. */

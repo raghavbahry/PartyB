@@ -93,6 +93,8 @@ export class Rig {
     const head = this.ix.head; for (let k = 0; k < this.slots; k++) { const h = hair?.[k]; if (h) put(this.n + k, h.w, h.x, h.j); else put(this.n + k, this.W[head], this.X[head], this.J[head]); }
     return o;
   }
+  /** Stage space back to character space. */
+  local(x) { const { p, s, yaw } = this.place, c = Math.cos(yaw), n = Math.sin(yaw), a = (x[0] - p[0]) / s, b = (x[2] - p[2]) / s; return [c * a - n * b, (x[1] - p[1]) / s, n * a + c * b]; }
   /** Character space to stage space. */
   stage(x) { const { p, s, yaw } = this.place, c = Math.cos(yaw), n = Math.sin(yaw); return [(c * x[0] + n * x[2]) * s + p[0], x[1] * s + p[1], (-n * x[0] + c * x[2]) * s + p[2]]; }
 }

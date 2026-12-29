@@ -91,10 +91,10 @@ export class Company {
       m[slot] = { vao, count: ch.arrays[`${slot}.index`][1] * 3, at: ch.arrays[`${slot}.index`][0], uvs: 1 };
     }
     // under a tailored outfit only the skin that shows is drawn
-    for (const slot of Object.keys(ch.parts)) {
-      const sk = ch.arrays[`${slot}.skin`]; if (!sk) continue; vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+    for (const slot of Object.keys(ch.parts).flatMap((s) => [`${s}.skin`, `${s}.shod`])) {
+      const sk = ch.arrays[slot]; if (!sk) continue; vao = gl.createVertexArray(); gl.bindVertexArray(vao);
       for (const [k, loc] of BODY) attr(B, ch.arrays[k], loc);
-      attr(R, rig.arrays.uv, 7, true); skin(R, rig.arrays.bones, rig.arrays.weights); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, BI); m[`${slot}.skin`] = { vao, count: sk[1] * 3, at: sk[0] };
+      attr(R, rig.arrays.uv, 7, true); skin(R, rig.arrays.bones, rig.arrays.weights); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, BI); m[slot] = { vao, count: sk[1] * 3, at: sk[0] };
     }
     gl.bindVertexArray(this.g.vao); this.meshes.set(ch.name, m); return m;
   }
@@ -138,28 +138,28 @@ export class Company {
     const tri = (m) => { gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, m.at); };
     P.use({ uClipY: -99, ...u, uBones: this.bones, uMirror: u.uMirror ?? -99, uSkirt: [0, 0, 0, 0] });
     figs.forEach((f, r) => {
-      const m = this.mesh(f.ch, f.rig), pic = (n) => this.picture(n, f.pics[n]), o = f.outfit;
+      if (f.unseen) return; const m = this.mesh(f.ch, f.rig), pic = (n) => this.picture(n, f.pics[n]), o = f.outfit;
       P.set({ uRow: r, uFace: f.face, uBody: f.body, uFaceY: [f.ch.joints[10][1] - 0.02, 0], uStatue: f.statue || [0, 0, 0, 0], uTop: o.top || CUT_NONE.top, uTopB: o.topB || CUT_NONE.topB, uTopC: o.topC || CUT_NONE.topC, uBot: o.bot || CUT_NONE.bot, uBotB: o.botB || CUT_NONE.botB, uFab: o.fab, uTone: f.tone, uMake: f.make, uLip: f.lip, uHairC: f.hairC });
-      P.set({ uKind: 0, uTex: pic(f.skin), uPaint: pic('paint.webp') }); tri((f.fit && m[`${f.fit}.skin`]) || m.body);
+      P.set({ uKind: 0, uTex: pic(f.skin), uPaint: pic('paint.webp') }); tri((f.fit && m[`${f.fit}.${f.shoe ? 'shod' : 'skin'}`]) || m.body);
       if (f.fit) { const nm = `${f.fit}_n.webp`; P.set({ uKind: 5, uTex: pic(`${f.fit}.webp`), uPaint: f.pics[nm] ? pic(nm) : null, uHairC: f.fitC }); tri(m[f.fit]); P.set({ uHairC: f.hairC }); }
       if (m.eyes && !depth) { P.set({ uKind: 1, uTex: pic('eyes.webp') }); tri(m.eyes); }
       if (f.shoe && m[f.shoe]) { P.set({ uKind: 4, uTex: pic(f.shoeTex), uHairC: f.shoeC }); tri(m[f.shoe]); P.set({ uHairC: f.hairC }); }
     });
     if (a2c) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     figs.forEach((f, r) => {
-      const m = this.mesh(f.ch, f.rig), pic = (n) => this.picture(n, f.pics[n]); P.set({ uRow: r, uFace: f.face, uHairC: f.hairC });
+      if (f.unseen) return; const m = this.mesh(f.ch, f.rig), pic = (n) => this.picture(n, f.pics[n]); P.set({ uRow: r, uFace: f.face, uHairC: f.hairC });
       P.set({ uStatue: f.statue || [0, 0, 0, 0] }); if (!depth && !(f.statue?.[0] > 0)) { for (const s of ['brows', 'lashes']) if (m[s]) { P.set({ uKind: 3, uTex: pic(`${s}.webp`) }); tri(m[s]); } }
       if (f.hair && m[f.hair]) { P.set({ uKind: 2, uTex: pic(`${f.hair}.webp`) }); tri(m[f.hair]); }
     });
     if (a2c) gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     if (figs.some((f) => f.gems)) {
       G.use({ ...u, uBones: this.bones, uMirror: u.uMirror ?? -99, uKind: 0, uSkirt: [0, 0, 0, 0] });
-      figs.forEach((f, r) => { if (!f.gems) return; G.set({ uRow: r, uFab: f.outfit.fab, uHairC: f.hairC }); for (const s of this.gem(f).sets) { gl.bindVertexArray(s.vao); gl.drawElementsInstanced(gl.TRIANGLES, s.count, gl.UNSIGNED_SHORT, 0, s.n); } });
+      figs.forEach((f, r) => { if (!f.gems || f.unseen) return; G.set({ uRow: r, uFab: f.outfit.fab, uHairC: f.hairC }); for (const s of this.gem(f).sets) { gl.bindVertexArray(s.vao); gl.drawElementsInstanced(gl.TRIANGLES, s.count, gl.UNSIGNED_SHORT, 0, s.n); } });
     }
     C.use({ ...u, uBones: this.bones, uGrid: this.cloth, uMirror: u.uMirror ?? -99, uKind: 0 });
     for (const sheer of [false, true]) {
       if (sheer && a2c) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-      figs.forEach((f) => { for (const c of f.cloths || []) { if ((c.sheer > 0) !== sheer) continue; const k = depth || u.half ? 2 : 1, fc = Math.round(c.fine[0] / k), fr = Math.round(c.fine[1] / k), e = this.grid(fc, fr);
+      figs.forEach((f) => { if (f.unseen) return; for (const c of f.cloths || []) { if ((c.sheer > 0) !== sheer) continue; const k = depth || u.half ? 2 : 1, fc = Math.round(c.fine[0] / k), fr = Math.round(c.fine[1] / k), e = this.grid(fc, fr);
         C.set({ uFab: f.outfit.fab, uCloth: [c.cols, c.rows, c.row, c.ring ? 1 : 0], uPleat: c.pleat, uFine: [fc, fr], uClothSize: c.size, uSkirt: [c.slot, c.sheer, c.border, c.fringe] }); gl.bindVertexArray(e.vao); gl.drawElements(gl.TRIANGLES, e.count, gl.UNSIGNED_INT, 0); } });
       if (sheer && a2c) gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     }
@@ -175,7 +175,7 @@ export class Company {
   }
 
   shadows(figs, LVP) {
-    const gl = this.g.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadow.fbo); gl.viewport(0, 0, this.shadow.w, this.shadow.h);
+    this.cull(figs, null); const gl = this.g.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadow.fbo); gl.viewport(0, 0, this.shadow.w, this.shadow.h);
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3);
     this.pass(figs, { uVP: LVP, uPiv: [0, 0, 0], uCamP: [0, 0, 0], uCamI: [1, 0, 0, 0, 1, 0, 0, 0, 1], uFlip: 1 }, true);
     gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.DEPTH_TEST);
@@ -189,19 +189,27 @@ export class Company {
     return { uFlip: -1, uVP: surfaceViewProj(view, view.eye), uCamI: I, uPiv: piv, uCamP: T, uEyeP: eye };
   }
 
+  /** Leave out dancers this wall cannot show. `cam` is what camera() returned. */
+  cull(figs, cam, mirrorY) {
+    const M = cam?.uVP, I = cam?.uCamI; for (const f of figs) {
+      if (!cam || !f.ball) { f.unseen = false; continue; } let [x, y, z, r] = f.ball; if (mirrorY !== undefined) y = 2 * mirrorY - y; const p = cam.uPiv, c = cam.uCamP, a = [x - p[0] - c[0], y - p[1] - c[1], z - p[2] - c[2]]; const q = [0, 1, 2].map((i) => I[i] * a[0] + I[3 + i] * a[1] + I[6 + i] * a[2] + p[i]);
+      const row = (i) => [M[i], M[4 + i], M[8 + i], M[12 + i]], w = row(3); f.unseen = [0, 1].some((i) => [1, -1].some((s) => { const m = row(i), P = [0, 1, 2, 3].map((k) => w[k] + s * m[k]); return (P[0] * q[0] + P[1] * q[1] + P[2] * q[2] + P[3]) / Math.hypot(P[0], P[1], P[2]) < -r; }));
+    }
+    return figs.some((f) => !f.unseen);
+  }
+
   mirror(figs, u, view, w, h, floorY) {
     const g = this.g, gl = g.gl, W = Math.max(16, w >> 1), H = Math.max(16, h >> 1);
     if (!this.refl || this.refl.w < W || this.refl.h < H) { g.free(this.refl); this.refl = g.target(Math.max(W, this.refl?.w || 0), Math.max(H, this.refl?.h || 0), { depth: true }); gl.bindTexture(gl.TEXTURE_2D, this.refl.tex); }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.refl.fbo); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); this.state(true);
-    this.pass(figs, { ...u, ...this.camera(view, u), uShadow: this.shadow, uMirror: floorY, smooth: false, half: true }); this.state(false);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.refl.fbo); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); const cam = this.camera(view, u); if (this.cull(figs, cam, floorY)) { this.state(true); this.pass(figs, { ...u, ...cam, uShadow: this.shadow, uMirror: floorY, smooth: false, half: true }); this.state(false); }
     return { uRefl: this.refl, uReflUse: [W / this.refl.w, H / this.refl.h] };
   }
 
   picture3(figs, u, view, part, whole) {
-    const g = this.g, gl = g.gl;
+    const g = this.g, gl = g.gl, cam = this.camera(view, u); if (!this.cull(figs, cam) && !u.air) return;
     if (!this.ms || this.ms.w < part.w || this.ms.h < part.h) { const w = Math.max(whole[0], this.ms?.w || 0), h = Math.max(whole[1], this.ms?.h || 0); this.ms?.free(); this.ms = g.msaa(w, h); }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms.fbo); gl.viewport(0, 0, part.w, part.h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); this.state(true);
-    this.pass(figs, { ...u, ...this.camera(view, u), uShadow: this.shadow, smooth: this.ms.samples > 1 }); this.state(false);
+    this.pass(figs, { ...u, ...cam, uShadow: this.shadow, smooth: this.ms.samples > 1 }); this.state(false);
     this.ms.resolve(part.w, part.h);
     g.bind(part); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.SRC_ALPHA, gl.ZERO, gl.ONE);
     this.pResolve.use({ uS: this.ms.out, uUse: [part.w / this.ms.w, part.h / this.ms.h] }); g.quad(); gl.disable(gl.BLEND);

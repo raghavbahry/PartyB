@@ -4,8 +4,9 @@ import { start } from '../server.mjs';
 import { launch, need } from './browser.mjs';
 const sharp = need('sharp');
 const J = {
-  colossus: { t: 18, genes: { 0: 0.05, 2: 0.55 }, scheme: 'fireice' }, dancers: { t: 31, seed: 0.77, genes: { 0: 0.2, 1: 0.1, 2: 0.5 }, scheme: 'bloodmoon' },
-  visage: { t: 28.2, genes: { 0: 0.1 }, scheme: 'gold' }, hunt: { t: 8.1, genes: { 0: 0.05, 2: 0.6, 3: 0.1 }, scheme: 'gold' }, leviathan: { t: 9, genes: { 0: 0.1 }, scheme: 'acid' },
+  temple: { t: 13, pre: 2, seed: 0.31, scheme: 'ember' }, kathak: { t: 11, pre: 2, scheme: 'gold' }, garba: { t: 11, pre: 2, scheme: 'fireice' }, bhangra: { t: 12.3, pre: 2, scheme: 'ember' }, filmi: { t: 11, pre: 2, scheme: 'fireice' },
+  tango: { t: 11, pre: 2, scheme: 'bloodmoon' }, velvet: { t: 13, pre: 2, scheme: 'ultraviolet' }, oasis: { t: 11, pre: 2, scheme: 'gold' }, strut: { t: 11, pre: 2, seed: 0.13, scheme: 'ultraviolet' }, duende: { t: 13, pre: 2, scheme: 'bloodmoon' }, silk: { t: 11, pre: 2, seed: 0.21, scheme: 'glacier' }, afterhours: { t: 11, pre: 2, scheme: 'gold' }, crew: { t: 11, pre: 2, scheme: 'fireice' },
+  colossus: { t: 11, pre: 2, seed: 0.7, genes: { 0: 0.05 }, scheme: 'fireice' }, visage: { t: 11, pre: 0.5, seed: 0.11, genes: { 0: 0.2, 2: 0.9 }, scheme: 'fireice' }, hunt: { t: 8.1, genes: { 0: 0.05, 2: 0.6, 3: 0.1 }, scheme: 'gold' }, leviathan: { t: 9, genes: { 0: 0.1 }, scheme: 'acid' },
   medusa: { t: 18, scheme: 'glacier' }, ricochet: { t: 8.1, pre: 7, seed: 0.35, genes: { 0: 0.2, 1: 0.5, 2: 0.5 }, scheme: 'fireice' }, collapse: { t: 29.85, frames: 3, genes: { 0: 0.5 }, scheme: 'fireice' }, kinetic: { t: 8.05, genes: { 1: 0.5, 2: 0.6 }, scheme: 'ultraviolet' },
   cathedral: { t: 18, scheme: 'glacier' }, tunnel: { t: 31, scheme: 'ultraviolet' }, swarm: { t: 12, frames: 45, trail: 0.6, genes: { 0: 0.05 }, scheme: 'fireice' }, fluid: { t: 12, frames: 110, genes: { 0: 0.1 }, scheme: 'fireice' },
   ferro: { t: 8.1, scheme: 'ember' }, coral: { t: 14, frames: 90, genes: { 0: 0.2 }, scheme: 'aurora' }, storm: { t: 28.1, genes: { 0: 0.2 }, scheme: 'ultraviolet' }, singularity: { t: 18, scheme: 'fireice' },

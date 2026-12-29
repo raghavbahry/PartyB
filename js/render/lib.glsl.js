@@ -30,7 +30,7 @@ uniform vec4 uKicks;                     // seconds since the last four kicks
 uniform sampler2D uSpec;                 // x: frequency, y: history
 
 // --- the look --------------------------------------------------------------------
-uniform float uSeed, uQ;
+uniform float uSeed, uQ; uniform vec2 uJit; // sub-pixel shift, a different one every frame
 uniform float uG[16];                    // this variation's genes
 uniform vec3 uPal[5];                    // key, accent, second, deep, hot (linear)
 
@@ -132,7 +132,7 @@ float outline_(){
 float edgeDist(){ return max(outline_(), cutDist(UV)); }
 
 void setupView(){
-  UV = vUV;
+  UV = vUV + uJit;
   WP = uO + uU * UV.x + uV * UV.y;
   P = uFO + uFU * UV.x + uFV * UV.y;
   vec3 rd = normalize(WP - uEye);

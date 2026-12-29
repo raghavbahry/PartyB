@@ -1,5 +1,5 @@
 // Developer tool: renders stills of scenes with a software GPU and tiles them.
-//   node tools/shoot.mjs out.jpg '[{"scene":"dancers","t":20}, ...]' [width] [height] [cols]
+//   node tools/shoot.mjs out.jpg '[{"scene":"kathak","t":20}, ...]' [width] [height] [cols]
 import { execSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { start } from '../server.mjs';

@@ -47,8 +47,8 @@ export class Hull {
  * `width(r)` and `drop` give its cut in metres.
  */
 export class Cloth {
-  constructor({ cols, rows, ring = false, width, drop, pins, air = 0.35, damp = 0.9975, carry = 5, weight = 1, stiff = 0.25, scale = 1, pad = 0.008, swell = 0, volume = 0, angles = null, lift = null }) {
-    Object.assign(this, { cols, rows, ring, pins, air, damp, carry, weight, stiff, scale, pad, swell, volume, angles, lift }); const n = cols * rows; this.n = n;
+  constructor({ cols, rows, ring = false, width, drop, pins, air = 0.35, damp = 0.9975, carry = 5, weight = 1, stiff = 0.25, scale = 1, pad = 0.008, swell = 0, volume = 0, angles = null, lift = null, rounds = 7 }) {
+    Object.assign(this, { cols, rows, ring, pins, air, damp, carry, weight, stiff, scale, pad, swell, volume, angles, lift, rounds }); const n = cols * rows; this.n = n;
     this.P = new Float32Array(n * 3); this.O = new Float32Array(n * 3); this.im = new Float32Array(n).fill(1); this.goal = new Float32Array(n * 3); this.was = new Float32Array(n * 3); this.width = width; this.drop = drop; this.dl = drop / (rows - 1);
     this.pinned = []; for (const p of pins) { this.im[p.i] = 0; this.pinned.push(p.i); }
     // tether: nothing may hang further from its pin than its own thread allows
@@ -59,6 +59,7 @@ export class Cloth {
   hold(at) { this.was.set(this.goal); this.pinned.forEach((i, k) => { const g = at(this.pins[k]); this.goal[i * 3] = g[0]; this.goal[i * 3 + 1] = g[1]; this.goal[i * 3 + 2] = g[2]; }); }
   /** Lay it out hanging from its pins before the first frame. */
   drape(centre) {
+    this.clock = 0;
     const { cols, rows, P, O } = this, s = this.scale;
     for (let c = 0; c < cols; c++) { let last = -1; for (let r = 0; r < rows; r++) { const i = r * cols + c; if (!this.im[i]) { last = i; for (let k = 0; k < 3; k++) P[i * 3 + k] = this.goal[i * 3 + k]; continue; }
       const p = last >= 0 ? last : this.pinned[0], up = last >= 0 ? r - Math.floor(last / cols) : r, dx = P[p * 3] - centre[0], dz = P[p * 3 + 2] - centre[2], l = Math.hypot(dx, dz) || 1, o = this.ring ? 0.35 : 0.05; P[i * 3] = P[p * 3] + (dx / l) * up * this.dl * s * o + (last < 0 ? c * 0.02 * s : 0); P[i * 3 + 1] = P[p * 3 + 1] - up * this.dl * s * 0.92; P[i * 3 + 2] = P[p * 3 + 2] + (dz / l) * up * this.dl * s * o; } }
@@ -87,14 +88,14 @@ export class Cloth {
     const link = (i, j, L, k, only) => { const a = i * 3, b = j * 3, dx = P[b] - P[a], dy = P[b + 1] - P[a + 1], dz = P[b + 2] - P[a + 2], d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-9, w = im[i] + im[j]; if (w === 0 || (only && d < L)) return; const m = ((d - L) / d / w) * k; if (im[i]) { P[a] += dx * m; P[a + 1] += dy * m; P[a + 2] += dz * m; } if (im[j]) { P[b] -= dx * m; P[b + 1] -= dy * m; P[b + 2] -= dz * m; } };
     const dl = this.dl * s, vol = this.volume; let B = null, D = null, nb = 0;
     if (hull) { nb = hull.s.length; B = this.balls ||= new Float32Array(nb * 4); for (let i = 0; i < nb * 4; i++) B[i] = hull.p[i] + (hull.c[i] - hull.p[i]) * t; const yaw = hull.was + (hull.yaw - hull.was) * t; D = this.dirs ||= new Float32Array(cols * 2); for (let c = 0; c < cols; c++) { const a = (this.angles ? this.angles[c] : (c / cols) * Math.PI * 2) + yaw; D[c * 2] = Math.sin(a); D[c * 2 + 1] = Math.cos(a); } }
-    for (let it = 0; it < 7; it++) {
+    const last = (this.rounds - 1) & ~1; for (let it = 0; it < this.rounds; it++) {
       for (let r = 0; r < rows; r++) { const w = (this.width(r / (rows - 1)) / (ring ? cols : cols - 1)) * s; for (let c = 0; c < cols - (ring ? 0 : 1); c++) { const i = r * cols + c, j = r * cols + ((c + 1) % cols); link(i, j, w, 0.9, true); if (vol) { const a = i * 3, b = j * 3, m = Math.hypot(P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]); if (m < w * vol) link(i, j, w * vol, 0.6, false); } else if (!ring || this.stiff > 0) link(i, j, w * 0.45, this.stiff * 0.4, false); } }
       for (let r = 0; r < rows - 1; r++) for (let c = 0; c < cols; c++) { const i = r * cols + c; link(i, i + cols, dl, 1, false); if (r < rows - 2) link(i, i + 2 * cols, dl * 2, this.stiff * 0.35, false); if (ring || c < cols - 1) { const j = (r + 1) * cols + ((c + 1) % cols), w = (this.width((r + 0.5) / (rows - 1)) / cols) * s, D = Math.hypot(w, dl); link(i, j, D, 0.35, true); link(r * cols + ((c + 1) % cols), i + cols, D, 0.35, true); } }
       for (const [i, j, L] of this.tether) link(j, i, L * s * 1.015, 1, true);
-      if (body && (it & 1) === 0) for (let i = 0; i < N; i++) if (im[i] && Body.push(C, nc, P, i * 3, this.pad * s) && it === 6) { const a = i * 3; O[a] += (P[a] - O[a]) * 0.35; O[a + 1] += (P[a + 1] - O[a + 1]) * 0.35; O[a + 2] += (P[a + 2] - O[a + 2]) * 0.35; } // skin drags cloth along
-      if (hull && (it & 1) === 0) { const pad0 = this.pad * s; for (let i = cols; i < N; i++) { if (!im[i]) continue; const a = i * 3, ci = i % cols, c = ci * 2, dx = D[c], dz = D[c + 1], pad = this.lift ? pad0 + this.lift[ci] * s : pad0; let need = -1e9; const own = P[a] * dx + P[a + 2] * dz;
+      if (body && (it & 1) === 0) for (let i = 0; i < N; i++) if (im[i] && Body.push(C, nc, P, i * 3, this.pad * s) && it === last) { const a = i * 3; O[a] += (P[a] - O[a]) * 0.35; O[a + 1] += (P[a + 1] - O[a + 1]) * 0.35; O[a + 2] += (P[a + 2] - O[a + 2]) * 0.35; } // skin drags cloth along
+      if (hull && (it === last || it === last - 2)) { const pad0 = this.pad * s; for (let i = cols; i < N; i++) { if (!im[i]) continue; const a = i * 3, ci = i % cols, c = ci * 2, dx = D[c], dz = D[c + 1], pad = this.lift ? pad0 + this.lift[ci] * s : pad0; let need = -1e9; const own = P[a] * dx + P[a + 2] * dz;
         for (let k = 0; k < nb; k++) { const o = k * 4, R = B[o + 3] + pad, dy = P[a + 1] - B[o + 1]; if (dy > R || dy < -R) continue; const l = (P[a] - B[o]) * dz - (P[a + 2] - B[o + 2]) * dx, q = R * R - dy * dy - l * l; if (q <= 0) continue; const e = B[o] * dx + B[o + 2] * dz + Math.sqrt(q); if (e > need) need = e; }
-        if (need > own) { const m = Math.min(need - own, 0.05 * s); P[a] += dx * m; P[a + 2] += dz * m; if (it === 6) { O[a] += dx * m * 0.85 + (P[a] - O[a]) * 0.12; O[a + 2] += dz * m * 0.85 + (P[a + 2] - O[a + 2]) * 0.12; } } } }
+        if (need > own) { const m = Math.min(need - own, 0.05 * s); P[a] += dx * m; P[a + 2] += dz * m; if (it === last) { O[a] += dx * m * 0.85 + (P[a] - O[a]) * 0.12; O[a + 2] += dz * m * 0.85 + (P[a + 2] - O[a + 2]) * 0.12; } } } }
       if (floorY !== undefined) for (let i = 0; i < N; i++) { const a = i * 3; if (im[i] && P[a + 1] < floorY + 0.004) { P[a + 1] = floorY + 0.004; O[a] += (P[a] - O[a]) * 0.4; O[a + 2] += (P[a + 2] - O[a + 2]) * 0.4; } }
     }
     for (let i = 0; i < N * 3; i++) if (!Number.isFinite(P[i])) { this.fresh = true; break; }

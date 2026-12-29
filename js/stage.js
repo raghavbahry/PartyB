@@ -180,6 +180,7 @@ function loop(now) {
       }
     }
     engine.render(sig, look);
+    engine.prime(director.request?.layer || director.next?.layer);
     engine.govern(ms, 1000 / 60);
     if (engine.frame % 40 === 0) engine.warm([director.next?.layer.scene].filter(Boolean));
     errors = 0;
