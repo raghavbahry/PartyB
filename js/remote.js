@@ -2,8 +2,8 @@
 // stays out of the way of the finger that is currently dragging something.
 
 import { RemoteLink, validCode } from './core/link.js';
-import { clamp } from './core/math.js';
-import { MAX_SURFACES, SHAPES, levelFromWalls, makeSurface, snapCorner } from './map/geometry.js';
+import { applyH, clamp, m3, quadHomography } from './core/math.js';
+import { MAX_CUTS, MAX_SURFACES, SHAPES, levelFromWalls, makeCut, makeSurface, snapCorner } from './map/geometry.js';
 import { SCENES, GROUPS, KNOBS, byId } from './scenes/index.js';
 import { SCHEMES, makePalette, toCss } from './show/palette.js';
 import { defaults, patch, sanitise } from './show/state.js';
@@ -149,7 +149,7 @@ const room3d = roomView($('room'));
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, props = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const k in props) e.setAttribute(k, props[k]); e.append(...kids); return e; };
 const editor = {
-  sel: null, corner: -1, grid: false,
+  sel: null, corner: -1, grid: false, cut: null, // `cut` is the blacked-out part being edited
   aspect() { return info.out ? info.out[0] / info.out[1] : 16 / 9; },
   surface() { return show.surfaces.find((s) => s.id === this.sel) || show.surfaces[0]; },
   build() {
@@ -164,7 +164,13 @@ const editor = {
     if (!this.layer) return; room3d.update(show.surfaces, roomOptions(), this.sel, show.routing); const cur = this.surface(); this.sel = cur?.id; const px = (c) => [c[0] * this.W, c[1] * this.H];
     this.layer.replaceChildren(...show.surfaces.flatMap((s) => {
       const on = s.id === this.sel, out = [svg('polygon', { points: s.corners.map((c) => px(c).join()).join(' '), fill: on ? 'rgb(255 255 255 / .05)' : 'none', stroke: on ? '#fff' : 'rgb(255 255 255 / .5)', 'stroke-width': on ? 5 : 3, 'stroke-dasharray': s.on ? 'none' : '14 12' })];
-      if (on) s.corners.forEach((c, i) => { const [x, y] = px(c); out.push(svg('circle', { cx: x, cy: y, r: i === this.corner ? 34 : 24, fill: i === this.corner ? '#fff' : '#000', stroke: '#fff', 'stroke-width': 6 })); });
+      const H = s.cuts?.length ? quadHomography(s.corners) : null;
+      if (H) for (const c of s.cuts) { // drawn in the wall's own perspective, as it will fall on the real one
+        const at = (u, v) => px(applyH(H, [u, v])), live = on && c.id === this.cut, ring = c.round ? Array.from({ length: 28 }, (_, i) => at(c.x + c.w * (0.5 + 0.5 * Math.cos((i / 28) * 6.2832)), c.y + c.h * (0.5 + 0.5 * Math.sin((i / 28) * 6.2832)))) : [at(c.x, c.y), at(c.x + c.w, c.y), at(c.x + c.w, c.y + c.h), at(c.x, c.y + c.h)];
+        out.push(svg('polygon', { points: ring.map((p) => p.join()).join(' '), fill: '#000', stroke: live ? '#fff' : 'rgb(255 255 255 / .6)', 'stroke-width': live ? 6 : 3 }));
+        if (live) [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([u, v]) => { const [x, y] = at(c.x + u * c.w, c.y + v * c.h); out.push(svg('rect', { x: x - 20, y: y - 20, width: 40, height: 40, fill: '#fff', stroke: '#000', 'stroke-width': 4 })); });
+      }
+      if (on && !this.cut) s.corners.forEach((c, i) => { const [x, y] = px(c); out.push(svg('circle', { cx: x, cy: y, r: i === this.corner ? 34 : 24, fill: i === this.corner ? '#fff' : '#000', stroke: '#fff', 'stroke-width': 6 })); });
       return out;
     }));
   },
@@ -173,16 +179,30 @@ const editor = {
     const x = c[0] * this.W, y = c[1] * this.H, r = 70; this.lsvg.setAttribute('viewBox', `${x - r} ${y - r} ${2 * r} ${2 * r}`);
     this.lsvg.replaceChildren(svg('image', { href: frameSrc, width: this.W, height: this.H }), ...show.surfaces.map((s) => svg('polygon', { points: s.corners.map((p) => `${p[0] * this.W},${p[1] * this.H}`).join(' '), fill: 'none', stroke: '#fff', 'stroke-width': 1.5 })), svg('path', { d: `M${x - r} ${y}H${x + r}M${x} ${y - r}V${y + r}`, stroke: 'rgb(255 255 255 / .5)', 'stroke-width': 0.7 }));
   },
+  theCut() { return this.surface()?.cuts?.find((c) => c.id === this.cut) || null; },
+  putCut(o) { set('surfaces', show.surfaces.map((s) => (s.id === this.sel ? { ...s, cuts: s.cuts.map((c) => (c.id === this.cut ? { ...c, ...o } : c)) } : s))); this.draw(); },
   put(corners) { const list = show.surfaces.map((s) => (s.id === this.sel ? { ...s, corners } : s)); set('surfaces', list); this.draw(); },
   bind() {
     let drag = null; const at = (e) => { const r = this.root.getBoundingClientRect(), k = (this.W + 80) / r.width; return [((e.clientX - r.left) * k - 40) / this.W, ((e.clientY - r.top) * k - 40) / this.H]; };
     this.root.addEventListener('pointerdown', (e) => {
-      if (drag) return; const p = at(e), s = this.surface(); let best = -1, bd = 0.09;
+      if (drag) return; const p = at(e), s = this.surface(); let best = -1, bd = 0.09; const H = s && quadHomography(s.corners), inv = H && m3.inv(H), uv = inv && applyH(inv, p), c0 = this.theCut();
+      if (c0 && uv) { // corners first, then the middle; anywhere else lets go of it
+        const far = (a, b) => Math.hypot(a[0] - b[0], (a[1] - b[1]) / this.aspect()), tl = applyH(H, [c0.x, c0.y]), across = far(tl, applyH(H, [c0.x + c0.w, c0.y])), down = far(tl, applyH(H, [c0.x, c0.y + c0.h])); // small ones get small corners, so the middle can always be caught
+        let g = -1, gd = Math.min(0.07, Math.max(0.022, 0.36 * Math.min(across, down))); [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([u, v], i) => { const q = applyH(H, [c0.x + u * c0.w, c0.y + v * c0.h]), d = Math.hypot(q[0] - p[0], (q[1] - p[1]) / this.aspect()); if (d < gd) { gd = d; g = i; } });
+        if (g >= 0 || (uv[0] > c0.x && uv[0] < c0.x + c0.w && uv[1] > c0.y && uv[1] < c0.y + c0.h)) { this.root.setPointerCapture(e.pointerId); drag = { cut: { ...c0 }, uv, g, inv }; buzz(); return; }
+        this.cut = null; renderWall(); return;
+      }
+      const hitCut = uv && s.cuts?.find((c) => uv[0] > c.x && uv[0] < c.x + c.w && uv[1] > c.y && uv[1] < c.y + c.h); if (hitCut) { this.cut = hitCut.id; this.corner = -1; buzz(); renderWall(); edit(true); return; }
       s?.corners.forEach((c, i) => { const d = Math.hypot(c[0] - p[0], (c[1] - p[1]) / this.aspect()); if (d < bd) { bd = d; best = i; } });
-      if (best < 0) { const hit = show.surfaces.find((q) => inside(p, q.corners)); if (hit) { this.sel = hit.id; renderWall(); } else { this.corner = -1; this.draw(); edit(true); return; } }
+      if (best < 0) { const hit = show.surfaces.find((q) => inside(p, q.corners)); if (hit) { this.sel = hit.id; this.cut = null; renderWall(); } else { this.corner = -1; this.draw(); edit(true); return; } }
       this.corner = best; this.root.setPointerCapture(e.pointerId); drag = { p, start: this.surface().corners.map((c) => [...c]), i: best }; buzz(); this.draw(); edit(true);
     });
     this.root.addEventListener('pointermove', (e) => {
+      if (drag?.cut) {
+        const q = applyH(drag.inv, at(e)), du = q[0] - drag.uv[0], dv = q[1] - drag.uv[1], o = drag.cut, least = 0.03; let { x, y, w, h: hh } = o;
+        if (drag.g < 0) { x = clamp(o.x + du, 0, 1 - w); y = clamp(o.y + dv, 0, 1 - hh); } else { const L = drag.g === 0 || drag.g === 3, T = drag.g < 2, x1 = o.x + o.w, y1 = o.y + o.h; if (L) { x = clamp(o.x + du, 0, x1 - least); w = x1 - x; } else w = clamp(o.w + du, least, 1 - o.x); if (T) { y = clamp(o.y + dv, 0, y1 - least); hh = y1 - y; } else hh = clamp(o.h + dv, least, 1 - o.y); }
+        this.putCut({ x, y, w, h: hh }); return;
+      }
       if (!drag) return; const p = at(e), dx = p[0] - drag.p[0], dy = p[1] - drag.p[1]; // relative, so the finger never covers its target
       const c = drag.start.map((q, i) => (drag.i < 0 || i === drag.i ? [clamp(q[0] + dx, -0.3, 1.3), clamp(q[1] + dy, -0.3, 1.3)] : q));
       if (drag.i >= 0) { const sn = snapCorner(c[drag.i], show.surfaces, this.sel); if (sn.snapped && !drag.snapped) buzz(12); drag.snapped = sn.snapped; c[drag.i] = sn.p; this.zoom(c[drag.i]); }
@@ -202,19 +222,32 @@ function renderWall() {
     h('button', { className: 'btn small', type: 'button', disabled: show.surfaces.length >= MAX_SURFACES, onclick: () => { const n = show.surfaces.length, o = 0.08 + 0.05 * n; const w = makeSurface([[o + 0.2, o + 0.15], [o + 0.5, o + 0.15], [o + 0.5, o + 0.6], [o + 0.2, o + 0.6]], { name: `Wall ${n + 1}` }); editor.sel = w.id; set('surfaces', [...show.surfaces, w]); renderWall(); } }, 'Add a wall'),
     ...['floor', 'ceiling'].filter((k) => !room3d.room?.frames.some((q) => q.kind === k)).map((k) => h('button', { className: 'btn small', type: 'button', disabled: show.surfaces.length >= MAX_SURFACES, onclick: () => addLevel(k) }, k === 'floor' ? 'Add the floor' : 'Add the ceiling')),
     h('button', { className: 'btn small', type: 'button', 'aria-pressed': String(editor.grid), onclick: () => { editor.grid = !editor.grid; edit(true); renderWall(); } }, editor.grid ? 'Show the picture' : 'Test grid'));
-  if (!s) return;
+  if (!s) return; if (editor.cut && !editor.theCut()) editor.cut = null;
   const upd = (o) => { set('surfaces', show.surfaces.map((q) => (q.id === s.id ? { ...q, ...o } : q))); };
   const cur = () => editor.surface();
-  const nudge = (label, dx, dy) => { let t; const go = () => { const c = cur().corners.map((q, i) => (editor.corner < 0 || i === editor.corner ? [q[0] + dx / (info.out?.[0] || 1920), q[1] + dy / (info.out?.[1] || 1080)] : q)); editor.put(c); edit(true); }; return h('button', { type: 'button', onclick: (e) => { if (e.detail === 0) go(); }, onpointerdown: () => { go(); t = setTimeout(() => { t = setInterval(go, 50); }, 350); }, onpointerup: () => { clearTimeout(t); clearInterval(t); }, onpointerleave: () => { clearTimeout(t); clearInterval(t); }, onpointercancel: () => { clearTimeout(t); clearInterval(t); } }, label); };
+  const nudge = (label, dx, dy) => { let t; const go = () => { const k = editor.theCut(); if (k) { editor.putCut({ x: clamp(k.x + dx * 0.002, 0, 1 - k.w), y: clamp(k.y + dy * 0.002, 0, 1 - k.h) }); return; } const c = cur().corners.map((q, i) => (editor.corner < 0 || i === editor.corner ? [q[0] + dx / (info.out?.[0] || 1920), q[1] + dy / (info.out?.[1] || 1080)] : q)); editor.put(c); edit(true); }; return h('button', { type: 'button', onclick: (e) => { if (e.detail === 0) go(); }, onpointerdown: () => { go(); t = setTimeout(() => { t = setInterval(go, 50); }, 350); }, onpointerup: () => { clearTimeout(t); clearInterval(t); }, onpointerleave: () => { clearTimeout(t); clearInterval(t); }, onpointercancel: () => { clearTimeout(t); clearInterval(t); } }, label); };
   const shapes = h('div', { className: 'seg', role: 'radiogroup', 'aria-label': 'Shape' }), route = h('div', { className: 'seg', role: 'radiogroup', 'aria-label': 'How walls share the picture' });
   choice(shapes, Object.keys(SHAPES).map((k) => [k, { quad: 'Rectangle', triangle: 'Triangle', hexagon: 'Hexagon', diamond: 'Diamond', arch: 'Arch', ellipse: 'Circle' }[k]]), s.shape, (k) => { upd({ shape: k, points: null }); renderWall(); });
   choice(route, [['world', 'One world'], ['mirror', 'Mirrored'], ['solo', 'Each its own']], show.routing, (k) => { set('routing', k); renderWall(); });
   const kinds = h('div', { className: 'seg', role: 'radiogroup', 'aria-label': 'What it is' });
   choice(kinds, [['auto', 'Work it out'], ['wall', 'Wall'], ['floor', 'Floor or table'], ['ceiling', 'Ceiling']], s.kind, (k) => { upd({ kind: k }); renderWall(); });
-  const curved = !!s.warp;
+  const curved = !!s.warp, hole = editor.theCut();
+  const dark = [ // windows, doors, a television, a painting: whatever should get no light
+    h('h2', {}, 'Leave parts dark'), h('p', { className: 'fine' }, hole ? 'Drag it into place, pull its corners to size it. Tap outside it when you are done.' : 'Black out a window, a door, a TV or a painting. No light lands there, and things bounce off it.'),
+    h('div', { className: 'row wrap', style: 'margin:10px 0 12px' }, ...(s.cuts || []).map((c, i) => h('button', { className: 'btn small', type: 'button', 'aria-pressed': String(c.id === editor.cut), onclick: () => { editor.cut = c.id === editor.cut ? null : c.id; editor.corner = -1; renderWall(); } }, `Dark part ${i + 1}`)),
+      h('button', { className: 'btn small', type: 'button', disabled: (s.cuts?.length || 0) >= MAX_CUTS, onclick: () => { const n = s.cuts?.length || 0, c = makeCut({ x: 0.2 + 0.12 * (n % 4), y: 0.25 + 0.08 * (n % 3), w: 0.28, h: 0.32 }); editor.cut = c.id; editor.corner = -1; upd({ cuts: [...(s.cuts || []), c] }); renderWall(); $('editor').scrollIntoView({ block: 'start', behavior: 'smooth' }); } }, 'Black out a part'))];
+  if (hole) {
+    const form = h('div', { className: 'seg', role: 'radiogroup', 'aria-label': 'Shape of the dark part' }), acts = h('div', { className: 'seg', role: 'radiogroup', 'aria-label': 'What things do when they reach it' });
+    choice(form, [['0', 'Rectangle'], ['1', 'Round']], hole.round ? '1' : '0', (k) => { editor.putCut({ round: k === '1' }); renderWall(); });
+    choice(acts, [['1', 'Things bounce off it'], ['0', 'Things pass behind it']], hole.solid ? '1' : '0', (k) => { editor.putCut({ solid: k === '1' }); renderWall(); });
+    $('wall-panel').replaceChildren(h('div', { className: 'nudge' }, nudge('Left', -1, 0), nudge('Up', 0, -1), nudge('Down', 0, 1), nudge('Right', 1, 0)), ...dark, form, h('div', { style: 'height:10px' }), acts,
+      h('div', { className: 'row wrap', style: 'margin-top:14px' }, h('button', { className: 'btn small primary', type: 'button', onclick: () => { editor.cut = null; renderWall(); } }, 'Done'), h('button', { className: 'btn small', type: 'button', onclick: () => { const id = editor.cut; editor.cut = null; upd({ cuts: s.cuts.filter((c) => c.id !== id) }); renderWall(); } }, 'Light it again')));
+    return;
+  }
   $('wall-panel').replaceChildren(
     h('div', { className: 'nudge' }, nudge('Left', -1, 0), nudge('Up', 0, -1), nudge('Down', 0, 1), nudge('Right', 1, 0)),
     h('p', { className: 'fine' }, editor.corner >= 0 ? 'Nudging one corner, one pixel at a time.' : 'Tap a corner to fine-tune it, or nudge the whole wall.'),
+    ...dark,
     h('h2', {}, `${s.name} is a`), kinds, h('p', { className: 'fine' }, 'Things fall toward floors and tables, bounce off walls at their real angle, and jump between them.'),
     h('h2', {}, 'Shape'), shapes,
     h('div', { className: 'group' },

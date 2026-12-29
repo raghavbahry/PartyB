@@ -53,9 +53,16 @@ export function makeSurface(corners, extra = {}) {
     tint: [1, 1, 1],
     widthCm: 0,
     warp: null, // 4x4 grid of [dx, dy] offsets in projector space
+    cuts: [], // parts left dark: { id, x, y, w, h, round, solid } in 0..1 surface space
     ...extra,
   };
 }
+
+/** Windows, doors, screens and paintings: places on a surface that must stay black. */
+export const MAX_CUTS = 6;
+export const makeCut = (extra = {}) => ({ id: `c${Date.now().toString(36)}${++counter}`, x: 0.35, y: 0.3, w: 0.3, h: 0.3, round: false, solid: true, ...extra });
+/** Does a circle on a surface (stage units from its first corner) stay clear of everything blacked out? */
+export const openAt = (cuts, size, a, b, r) => (cuts || []).every((c) => { const dx = Math.max(Math.abs(a - (c.x + c.w / 2) * size[0]) - (c.w * size[0]) / 2, 0), dy = Math.max(Math.abs(b - (c.y + c.h / 2) * size[1]) - (c.h * size[1]) / 2, 0); return Math.hypot(dx, dy) >= r; });
 
 export const defaultSurfaces = () => [
   makeSurface([[0.06, 0.06], [0.94, 0.06], [0.94, 0.94], [0.06, 0.94]], { id: 'main', name: 'Wall 1' }),

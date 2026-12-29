@@ -30,7 +30,9 @@ export const ricochet = {
   },
   uniforms: ({ store }) => ({ ...store.u, ...store.room }),
   glsl: `
-uniform vec4 uBP[${MAX_BODIES}], uBQ[${MAX_BODIES}], uBM[${MAX_BODIES}]; uniform int uBN;
+uniform vec4 uBP[${MAX_BODIES}], uBQ[${MAX_BODIES}], uBM[${MAX_BODIES}], uBS[${MAX_BODIES}]; uniform int uBN;
+/** Undo the squash: flat along the blow, fat around it, same volume. */
+vec3 give(vec3 v, vec4 s){ float f = 1. - s.w, w = inversesqrt(f), a = dot(v, s.xyz); return (v - s.xyz * a) / w + s.xyz * a / f; }
 uniform vec4 uCt[${MAX_HITS}], uCs[${MAX_HITS}]; uniform int uCN;
 uniform vec4 uPt[${MAX_PORTALS}], uPi[${MAX_PORTALS}]; uniform int uPN;
 uniform vec4 uRO[${MAX_SURFACES}], uRU[${MAX_SURFACES}], uRV[${MAX_SURFACES}]; uniform vec3 uRN[${MAX_SURFACES}]; uniform int uRC;
@@ -39,10 +41,11 @@ vec3 bodyCol(int i){ return cyc(uBM[i].y * .8 + uG[4] + uPhrase); }
 float hitAll(vec3 ro, vec3 rd, float tm, int skip, out int id, out vec3 n){
   id = -1; n = vec3(0., 1., 0.); float best = tm;
   for (int i = 0; i < uBN; i++){
-    if (i == skip) continue; vec4 B = uBP[i]; vec3 oc = ro - B.xyz; bool box = uBM[i].x > .5; float R = B.w * (box ? 1.74 : 1.), b = dot(oc, rd), h = b * b - dot(oc, oc) + R * R;
+    if (i == skip) continue; vec4 B = uBP[i]; vec3 oc = ro - B.xyz; bool box = uBM[i].x > .5; float R = B.w * (box ? 1.74 : 1.) * (1. + abs(uBS[i].w)), b = dot(oc, rd), h = b * b - dot(oc, oc) + R * R;
     if (h < 0.) continue; h = sqrt(h); if (-b + h < 0. || -b - h > best) continue;
-    if (!box) { float t = -b - h; if (t > 1e-3 && t < best) { best = t; id = i; n = (oc + rd * t) / B.w; } continue; }
-    vec4 qc = vec4(-uBQ[i].xyz, uBQ[i].w); vec3 o = qr(qc, oc), d = qr(qc, rd); d += vec3(1e-6) * (step(0., d) * 2. - 1.);
+    vec3 so = give(oc, uBS[i]), sd = give(rd, uBS[i]);
+    if (!box) { float A = dot(sd, sd), k = dot(so, sd), c = dot(so, so) - B.w * B.w, q = k * k - A * c; if (q < 0.) continue; float t = (-k - sqrt(q)) / A; if (t > 1e-3 && t < best) { best = t; id = i; n = normalize(give((so + sd * t) / B.w, uBS[i])); } continue; }
+    vec4 qc = vec4(-uBQ[i].xyz, uBQ[i].w); vec3 o = qr(qc, so), d = qr(qc, sd); d += vec3(1e-6) * (step(0., d) * 2. - 1.);
     vec3 m = 1. / d, k = abs(m) * B.w, t1 = -m * o - k, t2 = -m * o + k; float tn = max(max(t1.x, t1.y), t1.z), tf = min(min(t2.x, t2.y), t2.z);
     if (tn > tf || tn < 1e-3 || tn > best) continue; best = tn; id = i;
     vec3 nn = -sign(d) * step(t1.yzx, t1.xyz) * step(t1.zxy, t1.xyz), q = (o + d * tn) / B.w; // round the edges so they catch the light

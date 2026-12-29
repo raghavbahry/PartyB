@@ -17,6 +17,7 @@ uniform vec2 uFO, uFU, uFV, uSize;       // the same wall on the unfolded sheet
 uniform mat3 uCam; uniform vec3 uCamT;   // camera move applied to the virtual world
 uniform int uPolyN; uniform vec2 uPoly[14];
 uniform float uSurf;
+uniform vec4 uCut[6]; uniform vec2 uCutK[6]; uniform int uCutN; // parts left dark: centre, half size | round
 
 // --- the music -----------------------------------------------------------------
 uniform float uTime, uFlow, uBeat, uBar, uPhrase;
@@ -110,8 +111,11 @@ vec3 film(float cosT, float thick){
 }
 float ggx(vec3 n, vec3 h, float a){ float d = sat(dot(n, h)); float q = d * d * (a * a - 1.) + 1.; return a * a / (PI * q * q); }
 
-/** Distance to this wall's own outline in stage units, negative inside. */
-float edgeDist(){
+/** How deep a point is inside a blacked-out part, in stage units. Negative in the light. */
+float cutDist(vec2 uv){
+  float d = -1e3; for (int i = 0; i < uCutN; i++) { vec2 q = abs(uv * uSize - uCut[i].xy), h = uCut[i].zw; float e; if (uCutK[i].x > .5) { float k0 = length(q / h), k1 = length(q / (h * h)); e = k0 < 1e-4 ? -min(h.x, h.y) : k0 * (k0 - 1.) / k1; } else { vec2 b = q - h; e = length(max(b, 0.)) + min(max(b.x, b.y), 0.); } d = max(d, -e); }
+  return d; }
+float outline_(){
   vec2 p = UV * uSize;
   if (uPolyN == 0) { vec2 c = (UV - .5) * 2.; float k = length(c); return (k - 1.) * min(uSize.x, uSize.y) * .5; }
   float d = 1e9, s = 1.;
@@ -124,6 +128,8 @@ float edgeDist(){
   }
   return s * sqrt(d);
 }
+/** Distance to the edge of the light on this wall in stage units, negative inside. Blacked-out parts count as edges. */
+float edgeDist(){ return max(outline_(), cutDist(UV)); }
 
 void setupView(){
   UV = vUV;

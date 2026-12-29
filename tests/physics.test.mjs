@@ -38,13 +38,36 @@ test('tempo changes the bounce: faster music, shorter hops', () => {
   assert.ok(height(100) > height(160) * 1.15, `${height(100).toFixed(2)} vs ${height(160).toFixed(2)}`);
 });
 
-test('a wall reflects at its own angle', () => {
-  const p = make(1), f = p.solids[2]; // the right wing
-  p.bodies = [{ id: 1, p: v3.mad(v3.add(f.O, v3.add(v3.mul(f.U, 0.7), v3.mul(f.V, 1))), f.N, 0.12), v: [2, 0, 0], q: [0, 0, 0, 1], w: [0, 0, 0], r: 0.1, box: false, glow: 0, hue: 0, age: 0, bounces: 0, life: 99, pass: -1 }];
-  const before = [2, 0, 0]; for (let i = 0; i < 5; i++) p.step(sigAt(100 + i / 120), 1 / 120, { want: 0 });
-  const b = p.bodies[0], n = v3.dot(before, f.N), want = v3.mad(before, f.N, -1.86 * n);
-  assert.ok(Math.hypot(b.v[0] - want[0], b.v[2] - want[2]) < 0.1, `${b.v.map((x) => x.toFixed(2))} vs ${want.map((x) => x.toFixed(2))}`);
+const ball = (o) => ({ id: 1, p: [0, 0, 1], v: [0, 0, 0], q: [0, 0, 0, 1], w: [0, 0, 0], r: 0.1, box: false, glow: 0, hue: 0, age: 0, bounces: 0, life: 99, pass: -1, squash: 0, sqV: 0, sqN: [0, 1, 0], ...o });
+
+test('a wall reflects at its own angle, and friction turns sliding into spin', () => {
+  const p = make(1), f = p.solids[2], before = [2, 0, 0]; // the right wing
+  p.bodies = [ball({ p: v3.mad(v3.add(f.O, v3.add(v3.mul(f.U, 0.7), v3.mul(f.V, 1))), f.N, 0.12), v: [2, 0, 0] })];
+  for (let i = 0; i < 5; i++) p.step(sigAt(100 + i / 120), 1 / 120, { want: 0 });
+  const b = p.bodies[0], vn = v3.dot(before, f.N), out = v3.dot(b.v, f.N), t0 = v3.mad(before, f.N, -vn), t1 = v3.mad([b.v[0], 0, b.v[2]], f.N, -out);
+  assert.ok(out > -0.75 * vn && out <= -vn, `comes off the wall at ${out.toFixed(2)} of ${(-vn).toFixed(2)}`);
+  const keep = v3.dot(t1, t0) / v3.dot(t0, t0); assert.ok(keep > 0.6 && keep < 0.95, `keeps ${keep.toFixed(2)} of its slide`);
+  assert.ok(v3.len(b.w) > 3, 'and starts to roll'); assert.ok(Math.abs(b.squash) > 0.01, 'and gives a little');
   assert.ok(p.hits.length === 1 && p.hits[0].on === 2, 'the hit is marked on that wall');
+});
+
+test('nothing enters a blacked-out part, and its top edge is a ledge', () => {
+  const r = room(); r.frames[0].surface = { cuts: [{ x: 0.3, y: 0.35, w: 0.4, h: 0.4, solid: true }] }; r.frames[3].surface = { cuts: [{ x: 0.1, y: 0.4, w: 0.2, h: 0.3, solid: true }] };
+  const p = new Physics(8); p.setRoom(r.frames, r.floor, r.bounds); assert.equal(p.blocks.length, 2); let ledge = 0, n = 0; const land = p.land.bind(p); p.land = (b, s, at, ...x) => { if (at[1] > -0.5) ledge++; return land(b, s, at, ...x); };
+  run(p, 90, {}, (t) => { for (const b of p.bodies) { if (b.pass >= 0 || b.exit !== undefined) continue; n++; assert.ok(p.outside(b.p, b.r * 0.55), `inside the block at ${t.toFixed(2)}`); } for (const q of p.portals) for (const k of p.blocks) { const d = v3.sub(q.c, k.C); if (k.s.i === q.on) assert.ok(Math.abs(v3.dot(d, k.s.U)) > k.hw || Math.abs(v3.dot(d, k.s.V)) > k.hh, 'a doorway opened inside a window'); } });
+  assert.ok(n > 20000 && ledge > 0, `${ledge} hops off the ledge`);
+});
+
+test('a head-on hit in the air sends both flying by mass, and they still land on a beat', () => {
+  const p = make(6), a = ball({ id: 1, p: [-0.3, 0.2, 1], v: [2.4, 0.5, 0], r: 0.16 }), b = ball({ id: 2, p: [0.3, 0.2, 1], v: [-2.4, 0.5, 0], r: 0.09 }); p.bodies = [a, b]; const at = []; const land = p.land.bind(p); p.land = (q, s, w, sp, beat, ...x) => { if (at.length < 2) at.push(beat); return land(q, s, w, sp, beat, ...x); };
+  for (let i = 1; i < 60; i++) p.step(sigAt(20 + i / 60), 1 / 60, { want: 0 });
+  assert.ok(Math.abs(b.v[0]) > Math.abs(a.v[0]) || b.p[0] > 0.4, 'the light one is thrown harder'); assert.equal(at.length, 2);
+  for (const q of at) assert.ok(Math.min(fract(q), 1 - fract(q)) < 0.16, `landed ${fract(q).toFixed(2)} into a beat`);
+});
+
+test('big cubes shatter on the drop', () => {
+  const p = make(12); run(p, 8, {}, null, { want: 6, size: 0.2, cubes: 1 }); const before = p.bodies.length, vol = (l) => l.reduce((s, b) => s + b.r ** 3, 0), v0 = vol(p.bodies); p.step(sigAt(8.02, { state: 'drop', dropHit: 1 }), 1 / 60, { want: 6, size: 0.2, cubes: 1 });
+  assert.ok(p.bodies.length >= before + 6, `${before} became ${p.bodies.length}`); assert.ok(vol(p.bodies.slice(0, 40)) < v0 * 2.2 && p.bodies.length <= MAX_BODIES);
 });
 
 test('things come out of walls, cross the floor and go back into other walls', () => {

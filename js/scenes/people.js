@@ -18,6 +18,12 @@ export const fetchPeople = (style) => { const n = needs(style); n.packs.forEach(
 
 const WARM = { 1: [1, 0.84, 0.66], 3: [1, 0.88, 0.76], 4: [1, 0.76, 0.52], 6: [1, 0.88, 0.76], 7: [1, 0.86, 0.72], 8: [1, 0.82, 0.62], 10: [1, 0.8, 0.6], 2: [0.8, 0.88, 1], 11: [0.8, 0.9, 1] };
 
+/** Where to stand so that no dark part of the wall hides the dancers: the spot that keeps most of them in the light. */
+function clearSpot(room, wide, homes, floor) {
+  const holes = room.views.filter((v) => v.kind === 'wall').flatMap((v) => (v.surface.cuts || []).map((c) => { const a = [0, 1].map((u) => v.O[0] + v.U[0] * (c.x + u * c.w) + v.V[0] * c.y), b = [0, 1].map((t) => v.O[1] + v.V[1] * (c.y + t * c.h) + v.U[1] * c.x); return [Math.min(...a), Math.max(...a), Math.min(...b), Math.max(...b)]; })).filter((h) => h[2] < floor + 1.7); if (!holes.length) return 0;
+  let best = 0, bs = 1e9; for (let i = -24; i <= 24; i++) { const x = (i / 24) * wide * 0.85; let s = Math.abs(x) * 0.12; for (const h of homes) { const l = h + x - 0.36, r = h + x + 0.36; for (const q of holes) s += Math.max(0, Math.min(r, q[1]) - Math.max(l, q[0])) * Math.min(1.6, Math.max(0.1, floor + 1.6 - q[2])); s += Math.max(0, Math.abs(h + x) + 0.3 - wide) * 1.5; } if (s < bs - 1e-6) { bs = s; best = x; } } return best;
+}
+
 function make(id, name, about, roles, traits, extra = {}) {
   const S = STYLES[id];
   return {
@@ -28,7 +34,8 @@ function make(id, name, about, roles, traits, extra = {}) {
       const co = (ctx.library.company ||= new Company(ctx.gpu, ctx.head)); if (!co.ready()) return; store.co = co;
       const t = (store.troupe ||= new Troupe(id, got, ctx.seed)), F = room.floor; // on a real floor they step out of the wall and onto it
       const floor = F ? F.y : -0.87, z = F ? clamp(F.z0 + (F.z1 - F.z0) * 0.36, -0.2, 1.2) : 0.05;
-      t.step(sig, dt, g, floor, { wide: F ? (F.x1 - F.x0) / 2 : ctx.wide, z, x: F ? (F.x0 + F.x1) / 2 : 0, squeeze: 1 }); store.floor = floor; store.z = z; store.x = F ? (F.x0 + F.x1) / 2 : 0; store.scroll = (store.scroll || 0) + dt * (S.scroll || 0) * (sig.bpm || 120) / 120; store.ok = true;
+      if (store.spotFor !== room) { store.spotFor = room; store.shift = clearSpot(room, F ? (F.x1 - F.x0) / 2 : ctx.wide, t.figs.map((f) => f.home[0]), floor); } store.dx = store.dx === undefined ? store.shift : damp(store.dx, store.shift, 1.5, dt); const cx = (F ? (F.x0 + F.x1) / 2 : 0) + store.dx;
+      t.step(sig, dt, g, floor, { wide: F ? (F.x1 - F.x0) / 2 : ctx.wide, z, x: cx, squeeze: 1 }); store.floor = floor; store.z = z; store.x = cx; store.scroll = (store.scroll || 0) + dt * (S.scroll || 0) * (sig.bpm || 120) / 120; store.ok = true;
     },
     prepare(ctx) {
       const { store, sig, common } = ctx; if (!store.ok) return { uOk: 0, uSet: S.set, uFl: -0.93, uAim: [0, 0, 0], uKeyP: [0, 3, 2], uKeyC: [0, 0, 0], uFillC: [0, 0, 0], uRimA: [0, 0, 0], uRimB: [0, 0, 0], uLamp: [1, 1, 0, 0], uShadow: null, uScroll: 0 };

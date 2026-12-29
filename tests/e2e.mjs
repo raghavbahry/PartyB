@@ -57,6 +57,17 @@ try {
     await phone.getByRole('radio', { name: 'Hexagon' }).click(); await until(stage, () => umbra.show.surfaces.some((s) => s.shape === 'hexagon'));
     await stage.waitForTimeout(700); assert.equal((await stage.evaluate(() => JSON.parse(localStorage.getItem('umbra.show')))).surfaces.length, 2);
   });
+  await step('blacking out a part of the wall from the phone', async () => {
+    await phone.getByRole('button', { name: 'Black out a part' }).click(); await until(stage, () => umbra.show.surfaces.some((s) => s.cuts.length === 1)); await phone.waitForTimeout(500);
+    const box = await phone.evaluate(() => { const q = document.querySelectorAll('#editor polygon'); const p = [...q].find((e) => e.getAttribute('fill') === '#000'); const r = p.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }), before = await stage.evaluate(() => umbra.show.surfaces.find((s) => s.cuts.length).cuts[0]);
+    await phone.mouse.move(box[0] + box[2] / 2, box[1] + box[3] / 2); await phone.mouse.down(); await phone.mouse.move(box[0] + box[2] / 2 + 12, box[1] + box[3] / 2 + 8, { steps: 5 }); await phone.mouse.up(); await phone.waitForTimeout(400);
+    const moved = await stage.evaluate(() => umbra.show.surfaces.find((s) => s.cuts.length).cuts[0]); assert.ok(moved.x > before.x && moved.y > before.y && Math.abs(moved.w - before.w) < 1e-6, JSON.stringify([before, moved]));
+    await phone.mouse.move(box[0] + box[2] + 12, box[1] + box[3] + 8); await phone.mouse.down(); await phone.mouse.move(box[0] + box[2] + 24, box[1] + box[3] + 20, { steps: 5 }); await phone.mouse.up(); await phone.waitForTimeout(400);
+    const grown = await stage.evaluate(() => umbra.show.surfaces.find((s) => s.cuts.length).cuts[0]); assert.ok(grown.w > moved.w && grown.h > moved.h, 'corner did not resize it');
+    await phone.getByRole('radio', { name: 'Round' }).click(); await until(stage, () => umbra.show.surfaces.find((s) => s.cuts.length).cuts[0].round === true); if (process.env.SHOTS) await phone.screenshot({ path: `${process.env.SHOTS}/dark.png` });
+    const lum = await stage.evaluate(async () => { const e = umbra.engine, v = e.views.find((q) => q.cutN), c = v.surface.cuts[0], { applyH } = await import('/js/core/math.js'); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const p = applyH(v.H, [c.x + c.w / 2, c.y + c.h / 2]), k = document.createElement('canvas'); k.width = 8; k.height = 8; return new Promise((done) => requestAnimationFrame(() => { k.getContext('2d').drawImage(e.canvas, p[0] * e.canvas.width - 4, p[1] * e.canvas.height - 4, 8, 8, 0, 0, 8, 8); done(Math.max(...k.getContext('2d').getImageData(0, 0, 8, 8).data.filter((_, i) => i % 4 < 3))); })); }); assert.ok(lum < 3, `light leaked into the dark part: ${lum}`);
+    await phone.getByRole('button', { name: 'Light it again' }).click(); await until(stage, () => umbra.show.surfaces.every((s) => s.cuts.length === 0));
+  });
   await step('adding a floor builds a room things can bounce in', async () => {
     await phone.evaluate(() => { const r = window.remote; void r; }); await phone.getByRole('button', { name: 'Remove this wall' }).click(); await until(stage, () => umbra.show.surfaces.length === 1);
     await stage.evaluate(() => {}); await phone.getByRole('button', { name: 'Add the floor' }).click(); await until(stage, () => umbra.show.surfaces.length === 2 && umbra.engine.room.floor && umbra.director.room.floor);

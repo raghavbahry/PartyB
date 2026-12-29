@@ -1,7 +1,7 @@
 // The one document that describes a show. The stage owns it, the remote edits it,
 // and it is saved on the stage device so a crash or a power cut loses nothing.
 
-import { KINDS, MAX_SURFACES, SHAPES, defaultSurfaces } from '../map/geometry.js';
+import { KINDS, MAX_SURFACES, SHAPES, defaultSurfaces, MAX_CUTS } from '../map/geometry.js';
 import { SCHEMES } from './palette.js';
 import { byId } from '../scenes/index.js';
 
@@ -43,7 +43,13 @@ function cleanSurface(s, i) {
     feather: num(s.feather, 0, 0.2, 0.004), gain: num(s.gain, 0.1, 3, 1), widthCm: num(s.widthCm, 0, 5000, 0),
     tint: Array.isArray(s.tint) && s.tint.length === 3 ? s.tint.map((v) => num(v, 0, 1.5, 1)) : [1, 1, 1],
     warp: warp && warp.every(Boolean) ? warp : null,
+    cuts: (Array.isArray(s.cuts) ? s.cuts : []).slice(0, MAX_CUTS).map(cleanCut).filter(Boolean),
   };
+}
+function cleanCut(c, i) {
+  if (!c || typeof c !== 'object') return null;
+  const w = num(c.w, 0.01, 1, 0.3), h = num(c.h, 0.01, 1, 0.3);
+  return { id: typeof c.id === 'string' && c.id ? c.id.slice(0, 40) : `c${i}`, x: num(c.x, 0, 1 - w, 0.35), y: num(c.y, 0, 1 - h, 0.3), w, h, round: c.round === true, solid: c.solid !== false };
 }
 
 /** Accept anything, return a valid show. Used for saved files and every remote edit. */

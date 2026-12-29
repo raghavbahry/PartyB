@@ -4,7 +4,7 @@
 // spills round corners from one wall to the next. Grading comes last.
 
 import { applyH, clamp, m3, quadHomography, v3 } from '../core/math.js';
-import { MAX_SURFACES, SHAPES, soloFrame, solveRoom } from '../map/geometry.js';
+import { MAX_CUTS, MAX_SURFACES, SHAPES, soloFrame, solveRoom } from '../map/geometry.js';
 import { GPU } from './gl.js';
 import { HEAD, MAIN } from './lib.glsl.js';
 import { SCENES, byId } from '../scenes/index.js';
@@ -93,7 +93,7 @@ const FINAL = `${HEAD}
 uniform sampler2D uImg;
 uniform vec4 uFx;     // aberration, glitch, ripple, grain
 uniform vec4 uJoin; // left, top, right, bottom: 1 where another surface continues
-uniform vec3 uTint; uniform float uGain, uFeather, uEdit, uMark; uniform float uGridOnly;
+uniform vec3 uTint; uniform float uGain, uFeather, uEdit, uMark; uniform float uGridOnly, uHole;
 vec3 patternGrid(){
   vec2 q = UV * uSize, g = abs(fract(q * 4.) - .5); vec2 w = fwidth(q * 4.); float l = max(smoothstep(.5 - w.x * 1.5, .5, g.x), smoothstep(.5 - w.y * 1.5, .5, g.y));
   vec2 c = (UV - .5) * uSize; float r = length(c), fw = fwidth(r), m = min(uSize.x, uSize.y) * .42; float ring = smoothstep(fw * 2., 0., abs(r - m)); float cross_ = max(smoothstep(fw * 1.8, 0., abs(c.x)), smoothstep(fw * 1.8, 0., abs(c.y))) * step(r, m);
@@ -102,8 +102,10 @@ vec3 patternGrid(){
   return o + step(abs(edgeDist() + .012), .012); }
 void main(){
   UV = vUV; vec2 q = vUV; P = uFO + uFU * UV.x + uFV * UV.y;
+  if (uHole > .5) { float k = cutDist(UV), w = max(fwidth(k), 1e-5); outColor = vec4(0., 0., 0., smoothstep(-w * .6 - uFeather * .5, w * .6, k)); return; }
   float d = edgeDist(); float aa = max(fwidth(d), 1e-5); float fe = max(aa * 1.2, uFeather * 2.), mask = smoothstep(0., fe, -d);
   if (uJoin.x >= 0.) { vec4 e = vec4(UV.x * uSize.x, UV.y * uSize.y, (1. - UV.x) * uSize.x, (1. - UV.y) * uSize.y) + uJoin * 1e3; mask = smoothstep(0., fe, min(min(e.x, e.y), min(e.z, e.w))); }
+  if (uCutN > 0) { float k = cutDist(UV), w = max(fwidth(k), 1e-5); mask *= smoothstep(w * .6, -w * .6 - uFeather * .5, k); }
   if (mask <= 0.) discard;
   if (uGridOnly > .5) { outColor = vec4(patternGrid() * mask, mask); return; }
   if (uFx.z > .001) { float r = length(P); vec2 dir = P / max(r, .05); float s = shock(r, 1.7, .11); vec2 off = dir * s * uFx.z * .05; q += vec2(dot(off, uFU) / dot(uFU, uFU), dot(off, uFV) / dot(uFV, uFV)); }
@@ -214,6 +216,8 @@ export class Engine {
       const sh = v.surface.points || SHAPES[v.surface.shape];
       v.poly = new Float32Array(28); v.polyN = v.surface.shape === 'ellipse' ? 0 : Math.min(14, sh.length);
       if (v.polyN) v.poly.set(sh.slice(0, 14).flat());
+      v.cutA = new Float32Array(24); v.cutK = new Float32Array(12); const cuts = (v.surface.cuts || []).slice(0, MAX_CUTS); v.cutN = cuts.length;
+      cuts.forEach((c, k) => { v.cutA.set([(c.x + c.w / 2) * v.size[0], (c.y + c.h / 2) * v.size[1], (c.w / 2) * v.size[0], (c.h / 2) * v.size[1]], k * 4); v.cutK.set([c.round ? 1 : 0, 0], k * 2); });
       v.index = i; v.join = this.joined(v);
     });
     const mx = Math.max(0.5, ...this.views.map((v) => Math.max(...[v.O, v3.add(v.O, v.U), v3.add(v3.add(v.O, v.U), v.V)].map((p) => Math.abs(p[0])))));
@@ -305,7 +309,7 @@ export class Engine {
     };
   }
   viewUniforms(v) {
-    return { uO: v.O, uU: v.U, uV: v.V, uN: v.N, uEye: v.eye, uFO: v.flatO, uFU: v.flatU, uFV: v.flatV, uSize: v.size, uPolyN: v.polyN, uPoly: v.poly, uSurf: v.index };
+    return { uO: v.O, uU: v.U, uV: v.V, uN: v.N, uEye: v.eye, uFO: v.flatO, uFU: v.flatU, uFV: v.flatV, uSize: v.size, uPolyN: v.polyN, uPoly: v.poly, uSurf: v.index, uCut: v.cutA, uCutK: v.cutK, uCutN: v.cutN };
   }
 
   layerState(layer) {
@@ -376,9 +380,14 @@ export class Engine {
       this.pFinal.use({
         ...common, ...this.viewUniforms(v), uSeed: 0.5, uH: m3.toGL(look.crowd ? this.crowdH(v) : v.H), uHasWarp: sf.warp ? 1 : 0, uWarp: sf.warp ? sf.warp.flat() : new Float32Array(32),
         uImg: s.fb.read, uFx: [post.aberration, post.glitch, post.ripple, post.grain],
-        uJoin: v.join, uTint: sf.tint, uGain: sf.gain, uFeather: sf.feather, uEdit: look.edit || 0, uGridOnly: test ? 1 : 0,
+        uJoin: v.join, uTint: sf.tint, uGain: sf.gain, uHole: 0, uFeather: sf.feather, uEdit: look.edit || 0, uGridOnly: test ? 1 : 0,
       });
       gl.drawArrays(gl.TRIANGLES, 0, 28 * 28 * 6);
+    }
+    // Last word: a dark part stays dark even where another surface overlaps it.
+    if (this.views.some((v) => v.cutN)) {
+      gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+      for (const v of this.views) { if (!v.cutN) continue; const sf = v.surface; this.pFinal.use({ ...this.viewUniforms(v), uH: m3.toGL(look.crowd ? this.crowdH(v) : v.H), uHasWarp: sf.warp ? 1 : 0, uWarp: sf.warp ? sf.warp.flat() : new Float32Array(32), uFeather: sf.feather, uHole: 1 }); gl.drawArrays(gl.TRIANGLES, 0, 28 * 28 * 6); }
     }
     g.blend(null);
     if (!test) {
