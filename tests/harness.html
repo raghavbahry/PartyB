@@ -1,0 +1,63 @@
+<!doctype html><meta charset="utf-8"><title>Umbra harness</title><style>body{margin:0;background:#000}canvas{display:block}</style><canvas id="c"></canvas>
+<script type="module">
+import { Engine } from '../js/render/engine.js';
+import { Signal } from '../js/show/signal.js';
+import { Brain, HOP } from '../js/audio/brain.js';
+import { renderDemo } from '../js/audio/demo.js';
+import { makePalette } from '../js/show/palette.js';
+import { defaultSurfaces, makeSurface } from '../js/map/geometry.js';
+import { m3, rng } from '../js/core/math.js';
+import { SCENES, byId } from '../js/scenes/index.js';
+const canvas = document.getElementById('c');
+const demo = renderDemo({ sampleRate: 44100, bpm: 132, arrangement: [['groove', 8], ['break', 4], ['build', 4], ['drop', 8]] });
+let eng; window.DBG = true;
+window.ids = SCENES.map(s => s.id);
+window.room = (w, h, surfaces, opts) => { canvas.width = w; canvas.height = h; eng ||= new Engine(canvas); eng.setRoom(surfaces ? surfaces.map((c, i) => makeSurface(c.corners || c, { id: 's' + i, ...(c.extra || {}) })) : [makeSurface([[0,0],[1,0],[1,1],[0,1]], { id: 'main' })], opts); return { eye: eng.room.eye, focal: eng.room.focal }; };
+/** Listen to the track up to `t`, warming the simulation with real frames, then hold the last frame. */
+window.shot = async ({ scene, t = 12, frames = 2, dt = 1 / 30, genes, seed = 0.42, scheme = 'fireice', q = 1, over = [0, 0, 0, 0], post = {}, cam, trail = 0 }) => {
+  const g = new Float32Array(16); const R = rng(Math.floor(seed * 1e5)); for (let i = 0; i < 16; i++) g[i] = R(); if (genes) for (const k in genes) g[k] = genes[k];
+  const p = eng.program(byId[scene]); p.finish(); if (p.failed) return { error: p.log };
+  eng.q = q; const brain = new Brain(44100), sig = new Signal(); let i = 0; const x = demo.samples;
+  const hear = (to) => { const ev = []; while ((i + HOP) / 44100 <= to) { brain.process(x.subarray(i, i + HOP), (i + HOP) / 44100); i += HOP; ev.push(...brain.drain()); } return ev; };
+  const t0 = t - frames * dt; for (let s = 0; s < t0; s += 1 / 30) sig.update(brain, s, 1 / 30, { events: hear(s) });
+  const pal = makePalette(scheme, { seed });
+  const look = { palette: pal, layer: { key: scene + seed, scene, seed, genes: g }, mix: 1, cam: cam || { R: m3.id(), T: [0, 0, 0] }, over, post: { trail, zoom: 0, spin: 0, exposure: 1, saturation: 1.25, contrast: 0.35, bloom: 0.35, streak: 0, aberration: 0.3, glitch: 0, ripple: 0, grain: 0, ...post }, master: 1, flash: 0, strobe: 1, gamma: 2.2 };
+  const T = performance.now();
+  for (let f = 1; f <= frames; f++) { const s = t0 + f * dt; sig.update(brain, s, dt, { events: hear(s) }); eng.render(sig, look); }
+  eng.gpu.gl.finish();
+  const gl = eng.gpu.gl; const err = gl.getError();
+  const px = new Uint8Array(canvas.width * canvas.height * 4); eng.render(Object.assign(Object.create(sig), { dt: 1e-4, kickHit: 0, dropHit: 0 }), look); gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  let sum = 0, bright = 0; for (let k = 0; k < px.length; k += 4) { const l = .2126 * px[k] + .7152 * px[k + 1] + .0722 * px[k + 2]; sum += l; if (l > 40) bright++; }
+  const c2 = document.createElement('canvas'); c2.width = canvas.width; c2.height = canvas.height; eng.render(Object.assign(Object.create(sig), { dt: 1e-4, kickHit: 0, dropHit: 0 }), look); c2.getContext('2d').drawImage(canvas, 0, 0);
+  return { ms: (performance.now() - T) / frames, err, state: sig.state, beat: sig.beat % 4, kick: sig.kick, mean: sum / (px.length / 4), lit: bright / (px.length / 4), jpg: c2.toDataURL('image/jpeg', 0.92) };
+};
+/** Run the real director over a real track, frame by frame. */
+import { Director } from '../js/show/director.js';
+import { defaults } from '../js/show/state.js';
+let run;
+window.begin = ({ seed = 1, bpm = 130, show = {}, fps = 30, q = 1, from = 0, track = {} } = {}) => {
+  const tr = renderDemo({ sampleRate: 44100, bpm, seed: 4, ...track }), brain = new Brain(44100), sig = new Signal();
+  const dir = new Director({ seed, ready: () => true, broken: (id) => eng.broken(id) });
+  run = { tr, brain, sig, dir, i: 0, t: 0, fps, show: { ...defaults(), ...show, surfaces: eng.roomArgs[0] }, scenes: [], q }; eng.q = q;
+  while (run.t < from) tickRun(false);
+  return tr.plan.sections.map((x) => [x.name, x.start]);
+};
+function tickRun(draw) {
+  const r = run, ev = []; r.t += 1 / r.fps;
+  while (r.i + HOP <= r.tr.samples.length && (r.i + HOP) / 44100 <= r.t) { r.brain.process(r.tr.samples.subarray(r.i, r.i + HOP), (r.i + HOP) / 44100); r.i += HOP; ev.push(...r.brain.drain()); }
+  r.sig.update(r.brain, r.t, 1 / r.fps, { events: ev, speed: r.show.speed * (0.7 + 0.6 * r.show.intensity) });
+  const look = r.dir.update(r.sig, ev, r.show, 1 / r.fps, { key: r.brain.key, major: r.brain.major }); look.gamma = 2.2;
+  if (draw) eng.render(r.sig, look);
+  return look;
+}
+window.advance = (n, grab) => {
+  let look; const out = [];
+  for (let k = 0; k < n; k++) { look = tickRun(true); if (grab) { const c2 = window.c2 ||= document.createElement('canvas'); c2.width = canvas.width; c2.height = canvas.height; c2.getContext('2d').drawImage(canvas, 0, 0); out.push(c2.toDataURL('image/jpeg', 0.93)); } }
+  const gl = eng.gpu.gl, px = window.px ||= new Uint8Array(canvas.width * canvas.height * 4); eng.gpu.gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  let s = 0; for (let k = 0; k < px.length; k += 4) s += 0.2126 * px[k] + 0.7152 * px[k + 1] + 0.0722 * px[k + 2];
+  return { t: run.t, err: gl.getError(), mean: s / (px.length / 4), scene: look.layer.scene, state: run.sig.state, master: look.master, stores: eng.stores.size, frames: out };
+};
+window.route = (routing) => eng.setRoom(eng.roomArgs[0], { ...eng.roomArgs[1], routing });
+window.eng = () => eng;
+window.ready = true;
+</script>

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Umbra</title>
+<meta name="description" content="Live, music-driven projection mapping.">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Umbra">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="css/umbra.css">
+</head>
+<body class="stage">
+<canvas id="out" aria-label="Projector output"></canvas>
+
+<main id="start" class="start">
+  <div class="start-main">
+    <h1>Umbra</h1>
+    <p class="lead">Put this window on the projector. Then tell it how to hear the music.</p>
+    <div class="sources">
+      <button class="btn primary" data-source="mic">Listen with the microphone</button>
+      <button class="btn" data-source="tab" id="b-tab">Share sound from a tab</button>
+      <button class="btn" data-source="file">Play a file</button>
+      <button class="btn" data-source="demo">Play the demo track</button>
+    </div>
+    <p id="start-msg" class="msg" role="status"></p>
+    <button class="link" id="b-screen" hidden>Open on the other screen</button>
+    <a class="link" href="remote.html">Use this device as the remote instead</a>
+  </div>
+  <aside class="pair" id="pair">
+    <div class="qr" id="qr"></div>
+    <p><strong>Scan with your phone</strong> to run the show from your hand.</p>
+    <p class="fine" id="pair-note"></p>
+  </aside>
+</main>
+
+<div id="bar" class="bar" hidden>
+  <button class="btn small" id="b-ctl">Controls</button>
+  <button class="btn small" id="b-qr">Phone</button>
+  <button class="btn small" id="b-full">Full screen</button>
+</div>
+<div id="ask" class="ask" hidden><button class="btn primary" id="b-ask"></button></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<iframe id="drawer" class="drawer" title="Controls" hidden allow="camera; microphone; clipboard-write"></iframe>
+<input type="file" id="file" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg" hidden>
+<noscript>Umbra draws everything live, so it needs JavaScript.</noscript>
+<script type="module" src="js/stage.js"></script>
+</body>
+</html>

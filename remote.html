@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Umbra remote</title>
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Umbra remote">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="css/umbra.css">
+</head>
+<body class="remote">
+<div id="connect" class="connect">
+  <h1>Umbra</h1>
+  <p id="connect-msg" class="lead">Looking for the stage</p>
+  <form id="code-form" hidden>
+    <label for="code">Open Umbra on the screen your projector shows and scan its code with your camera. Or type the code here.</label>
+    <div class="row"><input id="code" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="24" placeholder="Code"><button class="btn primary">Connect</button></div>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header class="monitor">
+    <div class="screen"><img id="frame" alt="Live picture from the projector"><p id="frame-off">Waiting for the picture</p></div>
+    <div class="pulse" aria-live="off">
+      <div class="bpm" id="bpm" aria-label="Tempo">000</div>
+      <div class="now"><p id="note">Waiting for music</p><p class="fine" id="now"></p></div>
+    </div>
+    <div class="phrase" id="phrase" aria-hidden="true"></div>
+  </header>
+
+  <main id="tabs">
+    <section id="t-live" aria-label="Live">
+      <div class="pads">
+        <button class="pad big" data-cmd="drop">Drop</button>
+        <button class="pad" data-cmd="next">Next scene</button>
+        <button class="pad" data-cmd="mutate">Reshape</button>
+        <button class="pad" data-cmd="palette">New colours</button>
+        <button class="pad" data-cmd="flash">Flash</button>
+        <button class="pad hold" data-hold="blackout">Blackout</button>
+        <button class="pad hold" data-hold="strobe">Strobe</button>
+        <button class="pad hold" data-hold="freeze">Freeze</button>
+      </div>
+      <p class="fine">Hold the bottom row. Double-tap one to lock it on.</p>
+      <div class="group" id="live-sliders"></div>
+      <h2>Colour</h2>
+      <div class="chips" id="schemes" role="radiogroup" aria-label="Colour"></div>
+    </section>
+
+    <section id="t-scenes" aria-label="Scenes" hidden>
+      <label class="switch"><span><strong>Let the show direct itself</strong><small>Picks scenes from the structure of the music</small></span><input type="checkbox" data-bind="auto"></label>
+      <div id="shape"></div>
+      <div id="scene-list"></div>
+    </section>
+
+    <section id="t-walls" aria-label="Walls" hidden>
+      <div class="editor" id="editor"></div>
+      <div class="row wrap" id="wall-row"></div>
+      <div id="wall-panel"></div>
+    </section>
+
+    <section id="t-sound" aria-label="Sound" hidden>
+      <h2>Listen to</h2>
+      <div class="seg" id="source" role="radiogroup" aria-label="Sound source"></div>
+      <div id="device-row"></div>
+      <div class="meters" id="meters" aria-hidden="true"></div>
+      <p class="fine" id="hear"></p>
+      <h2>Beat</h2>
+      <div class="pads three">
+        <button class="pad" id="tap">Tap tempo</button>
+        <button class="pad" data-cmd="one">This is the one</button>
+        <button class="pad" data-cmd="release">Back to auto</button>
+      </div>
+      <h2>Projector delay</h2>
+      <p class="fine">Wireless projectors run late. Turn on the test flash, listen to the kick, and raise the delay until light and sound land together.</p>
+      <div class="group" id="sync"></div>
+      <label class="switch"><span><strong>Test flash</strong><small>One flash on every beat</small></span><input type="checkbox" id="metro"></label>
+      <div class="group" id="sound-sliders"></div>
+    </section>
+
+    <section id="t-setup" aria-label="Setup" hidden>
+      <div id="setup"></div>
+    </section>
+  </main>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="live" aria-selected="true">Live</button>
+    <button role="tab" data-tab="scenes">Scenes</button>
+    <button role="tab" data-tab="walls">Walls</button>
+    <button role="tab" data-tab="sound">Sound</button>
+    <button role="tab" data-tab="setup">Setup</button>
+  </nav>
+</div>
+
+<div id="scan" class="scan" hidden></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<input type="file" id="load-file" accept="application/json,.json" hidden>
+<script type="module" src="js/remote.js"></script>
+</body>
+</html>

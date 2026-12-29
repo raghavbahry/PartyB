@@ -1,0 +1,47 @@
+import { colossus, dancers, hunt, leviathan } from './bodies.js';
+import { medusa, visage } from './creatures.js';
+import { cathedral, kinetic, tunnel } from './architecture.js';
+import { ferro, fractal, singularity, storm } from './matter.js';
+import { hyperbolic, lasers, optic, ridges, signal } from './lines.js';
+import { collapse, coral, fluid, swarm } from './sims.js';
+
+/** Every world in the show, in the order the remote lists them. */
+export const SCENES = [
+  colossus, dancers, visage, hunt, leviathan, medusa,
+  collapse, kinetic, cathedral, tunnel,
+  swarm, fluid, ferro, coral, storm, singularity, fractal,
+  lasers, optic, signal, ridges, hyperbolic,
+];
+export const GROUPS = [
+  { name: 'Figures', ids: ['colossus', 'dancers', 'visage', 'hunt', 'leviathan', 'medusa'] },
+  { name: 'Architecture', ids: ['collapse', 'kinetic', 'cathedral', 'tunnel'] },
+  { name: 'Matter', ids: ['swarm', 'fluid', 'ferro', 'coral', 'storm', 'singularity', 'fractal'] },
+  { name: 'Light', ids: ['lasers', 'optic', 'signal', 'ridges', 'hyperbolic'] },
+];
+export const byId = Object.fromEntries(SCENES.map((s) => [s.id, s]));
+
+/** Genes worth putting under a finger, by scene. The rest stay with the director. */
+export const KNOBS = {
+  colossus: [[0, 'Material'], [1, 'Backdrop'], [2, 'Size'], [8, 'Build']],
+  dancers: [[0, 'Material'], [1, 'Stage'], [2, 'Crew size'], [6, 'Canon']],
+  visage: [[0, 'Material'], [3, 'Turn'], [5, 'Iridescence']],
+  hunt: [[2, 'Animal'], [0, 'Material'], [1, 'Backdrop'], [3, 'Pack size']],
+  leviathan: [[0, 'Material'], [1, 'Backdrop'], [2, 'Girth'], [3, 'Coils']],
+  medusa: [[1, 'How many'], [2, 'Tint']],
+  collapse: [[0, 'Material'], [1, 'Shard size']],
+  kinetic: [[1, 'Motion'], [2, 'Material'], [0, 'Block size'], [4, 'Lamp height']],
+  cathedral: [[2, 'Gothic or brutal'], [3, 'Arch'], [4, 'Twist']],
+  tunnel: [[0, 'Shape'], [3, 'Curves'], [4, 'Twist']],
+  swarm: [[0, 'Form'], [2, 'Animal'], [4, 'Turbulence']],
+  fluid: [[0, 'Material'], [3, 'Rise or sink'], [4, 'Swirl']],
+  ferro: [[0, 'Blobs or spikes'], [4, 'Spike count'], [2, 'Spread'], [6, 'Oil film']],
+  coral: [[1, 'Species'], [0, 'Material']],
+  storm: [[0, 'Eye or bank'], [1, 'Cloud scale']],
+  singularity: [[1, 'Tilt'], [2, 'Roll'], [3, 'Mass']],
+  fractal: [[0, 'Relic or gasket'], [2, 'Scale'], [6, 'Fold'], [10, 'Tint']],
+  lasers: [[0, 'Rig'], [7, 'Step rate'], [5, 'Haze sheet'], [4, 'Colour spread']],
+  optic: [[0, 'Pattern'], [2, 'Density'], [1, 'Bulges'], [4, 'Colour']],
+  signal: [[0, 'Flat or vortex'], [1, 'Density'], [2, 'Line width'], [3, 'Bus lines']],
+  ridges: [[0, 'Land or sun'], [2, 'Spread']],
+  hyperbolic: [[2, 'Sides'], [3, 'Meeting'], [1, 'Disc or band'], [4, 'Leading']],
+};

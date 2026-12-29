@@ -1,0 +1,363 @@
+// Frame assembly. For every wall: scene -> trails and overlays -> bloom -> grade,
+// all in HDR and in that wall's own flat space, then one perspective-correct warp
+// onto the projector image. Nothing is stretched twice, so edges stay razor sharp.
+
+import { clamp, m3, v3 } from '../core/math.js';
+import { MAX_SURFACES, SHAPES, soloFrame, solveRoom } from '../map/geometry.js';
+import { GPU } from './gl.js';
+import { HEAD, MAIN } from './lib.glsl.js';
+import { SCENES, byId } from '../scenes/index.js';
+
+const BLOOM = 6;
+
+const COMBINE = `${HEAD}
+uniform sampler2D uA, uB2, uPrev;
+uniform vec2 uUseA, uUseB, uTexA;
+uniform float uMix, uWipe, uDecay, uZoom, uSpin, uSharp, uHasB;
+uniform vec4 uOver;   // contour, grid, room light, shockwave
+uniform vec2 uLampP;
+vec3 A(vec2 q){ return textureLod(uA, clamp(q, vec2(0.), vec2(1.)) * uUseA, 0.).rgb; }
+vec3 sharp(vec2 q){
+  vec3 c = A(q); if (uSharp < .01) return c;
+  vec2 e = 1. / uTexA; vec3 n = A(q + vec2(0., e.y)), s = A(q - vec2(0., e.y)), r = A(q + vec2(e.x, 0.)), l = A(q - vec2(e.x, 0.));
+  vec3 lo = min(c, min(min(n, s), min(r, l))), hi = max(c, max(max(n, s), max(r, l)));
+  return clamp(c + (c - .25 * (n + s + r + l)) * uSharp, lo, hi);
+}
+void main(){
+  setupView();
+  vec3 c = sharp(vUV);
+  if (uHasB > .5) {
+    vec3 b = textureLod(uB2, vUV * uUseB, 0.).rgb; float k = uMix, m;
+    float n = fbm(vec3(P * 2.2, uSeed * 40.));
+    if (uWipe < 1.) m = k;                                                             // dissolve
+    else if (uWipe < 2.) m = smoothstep(0., .12, k * 1.24 - n - .02);                   // ink spreads
+    else if (uWipe < 3.) m = smoothstep(0., .04, k * 2.7 - length(P));                  // iris on the kick
+    else if (uWipe < 4.) m = step(h21(vec2(floor(P.y * 9.), floor(P.x * 2.5))), k);     // blinds
+    else m = smoothstep(0., .25, k * 1.6 - (1. - sat(lum(b) * 1.4)) * .9);              // brightest first
+    float rim = m * (1. - m) * 4.;
+    c = mix(b, c, m) + mix(uPal[0], uPal[4], .5) * rim * (uWipe >= 1. && uWipe < 3. ? .7 : 0.);
+  }
+  // Overlays that belong to the architecture rather than to a scene.
+  float d = edgeDist(), in_ = step(d, 0.);
+  if (uOver.x > .001) {
+    vec2 q = UV * uSize - uSize * .5; float a = atan(q.y, q.x) / TAU;
+    float run = pow(.5 + .5 * cos(TAU * (a * 1. - uBeat * .25 + uSurf * .25)), 14.) + pow(.5 + .5 * cos(TAU * (a + uBeat * .25)), 40.);
+    float line = .010 / (abs(d + .012) + .006), core = smoothstep(.012, .004, abs(d + .012));
+    c += uOver.x * in_ * (cyc(uSurf * .21 + uPhrase) * line * (.09 + .5 * uPulse + 1.3 * run) + uPal[4] * core * (.25 + 1.2 * run + uPulse));
+    float inset = abs(fract((d * 5.) + uBeat * .5) - .5); c += uOver.x * uOver.x * in_ * cyc(uPhrase + d) * smoothstep(.04, .0, inset) * exp(d * 5.) * .45 * uEnergy;
+  }
+  if (uOver.y > .001) {
+    vec2 g = abs(fract(P * 4.) - .5), w = fwidth(P * 4.) * .75; float ln = max(smoothstep(.5 - w.x * 1.6, .5, g.x), smoothstep(.5 - w.y * 1.6, .5, g.y));
+    vec2 lamp = uLampP; c += uOver.y * mix(uPal[0], uPal[4], .3) * ln * (exp(-dot(P - lamp, P - lamp) * 2.2) * 1.5 + shock(length(P), 1.8, .1) * 1.4);
+  }
+  if (uOver.z > .001) { // a lamp really moving through the room: each wall answers with its own angle
+    vec3 L = vec3(uLampP * vec2(1.3, 1.), .55) - WP; float r2 = dot(L, L); float l = sat(dot(uN, L / sqrt(r2))) / (.16 + r2 * 1.7);
+    c *= mix(1., .12 + 2.1 * l, uOver.z * .8); c += uOver.z * uPal[4] * l * .05;
+  }
+  if (uOver.w > .001) c += uOver.w * mix(uPal[1], uPal[4], .5) * (shock(length(P), 1.7, .022) * .55 + shock(length(P), 1.7, .14) * .12);
+  // Trails: the past, drifting and decaying.
+  vec2 z = (vUV - .5) * uSize; z = rot(uSpin) * z * (1. - uZoom); vec3 prev = textureLod(uPrev, z / uSize + .5, 0.).rgb;
+  c = max(c, prev * uDecay * step(max(abs(z.x / uSize.x), abs(z.y / uSize.y)), .5));
+  outColor = vec4(min(max(c, 0.), vec3(48.)), 1.);
+  if (any(isnan(c)) || any(isinf(c))) outColor = vec4(0., 0., 0., 1.);
+}`;
+
+const POST = `#version 300 es
+precision highp float; precision highp sampler2D; in vec2 vUV; out vec4 o; uniform sampler2D uS; uniform vec2 uT; uniform float uFirst;`;
+const DOWN = `${POST}
+vec3 s(float x, float y){ vec3 c = textureLod(uS, vUV + uT * vec2(x, y), 0.).rgb; return c; }
+float k(vec3 c){ return 1. / (1. + max(c.r, max(c.g, c.b)) * .25); }
+void main(){ vec3 a = s(-2., 2.), b = s(0., 2.), c = s(2., 2.), d = s(-2., 0.), e = s(0., 0.), f = s(2., 0.), g = s(-2., -2.), h = s(0., -2.), i = s(2., -2.), j = s(-1., 1.), l = s(1., 1.), m = s(-1., -1.), n = s(1., -1.);
+  if (uFirst > .5) { vec3 A = (a + b + d + e) * .25, B = (b + c + e + f) * .25, C = (d + e + g + h) * .25, D = (e + f + h + i) * .25, E = (j + l + m + n) * .25;
+    float wa = k(A) * .125, wb = k(B) * .125, wc = k(C) * .125, wd = k(D) * .125, we = k(E) * .5; vec3 r = (A * wa + B * wb + C * wc + D * wd + E * we) / (wa + wb + wc + wd + we);
+    float br = max(r.r, max(r.g, r.b)); r *= smoothstep(.05, .9, br); o = vec4(r, 1.); }
+  else o = vec4(e * .125 + (a + c + g + i) * .03125 + (b + d + f + h) * .0625 + (j + l + m + n) * .125, 1.); }`;
+const UP = `${POST} uniform float uK, uStreak;
+void main(){ vec2 t = uT * vec2(1. + uStreak * 3., 1.); vec3 c = textureLod(uS, vUV, 0.).rgb * 4.;
+  c += (textureLod(uS, vUV + vec2(t.x, 0.), 0.).rgb + textureLod(uS, vUV - vec2(t.x, 0.), 0.).rgb + textureLod(uS, vUV + vec2(0., t.y), 0.).rgb + textureLod(uS, vUV - vec2(0., t.y), 0.).rgb) * 2.;
+  c += textureLod(uS, vUV + t, 0.).rgb + textureLod(uS, vUV - t, 0.).rgb + textureLod(uS, vUV + vec2(t.x, -t.y), 0.).rgb + textureLod(uS, vUV + vec2(-t.x, t.y), 0.).rgb; o = vec4(c / 16. * uK, 1.); }`;
+
+const WARP_VS = `#version 300 es
+precision highp float; uniform mat3 uH; uniform vec2 uWarp[16]; uniform float uHasWarp; out vec2 vUV;
+const int N = 28;
+void main(){ int c = gl_VertexID / 6, k = gl_VertexID % 6; ivec2 q = ivec2(c % N, c / N); ivec2 a = q + ivec2(k == 1 || k == 2 || k == 4 ? 1 : 0, k == 2 || k == 4 || k == 5 ? 1 : 0);
+  vUV = vec2(a) / float(N); vec3 p = uH * vec3(vUV, 1.); vec2 s = p.xy / p.z;
+  if (uHasWarp > .5) { vec2 t = vUV, i = 1. - t; vec4 bx = vec4(i.x*i.x*i.x, 3.*t.x*i.x*i.x, 3.*t.x*t.x*i.x, t.x*t.x*t.x), by = vec4(i.y*i.y*i.y, 3.*t.y*i.y*i.y, 3.*t.y*t.y*i.y, t.y*t.y*t.y);
+    for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) s += uWarp[y * 4 + x] * bx[x] * by[y]; }
+  gl_Position = vec4((s.x * 2. - 1.) * p.z, (1. - s.y * 2.) * p.z, 0., p.z); }`;
+const FINAL = `${HEAD}
+uniform sampler2D uImg, uGlow;
+uniform vec4 uGrade;  // exposure, saturation, contrast, bloom
+uniform vec4 uFx;     // aberration, glitch, ripple, grain
+uniform vec4 uMaster; // dimmer, flash, strobe, gamma
+uniform vec3 uTint; uniform float uGain, uFeather, uEdit, uMark; uniform float uGridOnly;
+vec3 tone(vec3 c){ // keeps neon saturated, then rolls to white the way a hot light does
+  float p = max(c.r, max(c.g, c.b)); if (p < 1e-5) return vec3(0); vec3 h = c / p; float t = 1. - exp(-p * 1.45);
+  return mix(h * t, vec3(t), smoothstep(1.1, 8., p) * .8); }
+vec3 patternGrid(){
+  vec2 q = UV * uSize, g = abs(fract(q * 4.) - .5); vec2 w = fwidth(q * 4.); float l = max(smoothstep(.5 - w.x * 1.5, .5, g.x), smoothstep(.5 - w.y * 1.5, .5, g.y));
+  vec2 c = (UV - .5) * uSize; float r = length(c), fw = fwidth(r), m = min(uSize.x, uSize.y) * .42; float ring = smoothstep(fw * 2., 0., abs(r - m)); float cross_ = max(smoothstep(fw * 1.8, 0., abs(c.x)), smoothstep(fw * 1.8, 0., abs(c.y))) * step(r, m);
+  vec3 col = cyc(uSurf * .21) * .9 + .1; vec3 o = col * l * .5 + vec3(ring + cross_); float n = uSurf + 1.;
+  for (float i = 0.; i < 6.; i++) if (i < n) o += vec3(1.) * smoothstep(.034, .028, length(c - vec2((i - (n - 1.) * .5) * .1, -m * .5)));
+  return o + step(abs(edgeDist() + .012), .012); }
+void main(){
+  UV = vUV; vec2 q = vUV; P = uFO + uFU * UV.x + uFV * UV.y;
+  float d = edgeDist(); float aa = max(fwidth(d), 1e-5); float mask = smoothstep(0., max(aa * 1.2, uFeather * 2.), -d); if (mask <= 0.) discard;
+  if (uGridOnly > .5) { outColor = vec4(patternGrid() * mask, 1.); return; }
+  if (uFx.z > .001) { float r = length(P); vec2 dir = P / max(r, .05); float s = shock(r, 1.7, .11); vec2 off = dir * s * uFx.z * .05; q += vec2(dot(off, uFU) / dot(uFU, uFU), dot(off, uFV) / dot(uFV, uFV)); }
+  if (uFx.y > .001) { float t = floor(uBeat * 8.); vec2 b = vec2(floor(q.x * 5.), floor(q.y * mix(10., 26., h11(t)))); float g = step(1. - uFx.y * .6, h21(b + t)); q.x += g * (h21(b + t + 7.) - .5) * .22 * uFx.y; }
+  vec3 c; vec2 ab = (vUV - .5) * uFx.x * .014;
+  c = vec3(textureLod(uImg, q + ab, 0.).r, textureLod(uImg, q, 0.).g, textureLod(uImg, q - ab, 0.).b);
+  vec3 glow = textureLod(uGlow, q, 0.).rgb; c += glow * uGrade.w;
+  c *= uGrade.x * uGain; float l = lum(c); c = max(mix(vec3(l), c, uGrade.y), 0.); c += uPal[4] * uMaster.y;
+  c = tone(c); c = mix(c, c * c * (3. - 2. * c), uGrade.z); c *= uTint * uMaster.x * uMaster.z;
+  if (uEdit > .001) c = mix(c, patternGrid(), uEdit);
+  c = pow(c, vec3(1. / uMaster.w));
+  float n = h31(vec3(gl_FragCoord.xy, fract(uTime * 7.) * 997.)) + h31(vec3(gl_FragCoord.yx, fract(uTime * 3.) * 991.)) - 1.;
+  c += n * (1. / 255. + uFx.w * .02 * l);
+  outColor = vec4(c * mask, 1.);
+}`;
+const SCAN = `#version 300 es
+precision highp float; precision highp int; in vec2 vUV; out vec4 o; uniform vec2 uN; uniform int uKind, uBit, uInv;
+void main(){ if (uKind < 2) { o = vec4(vec3(uKind == 0 ? 1. : 0.), 1.); return; } vec2 q = vec2(vUV.x, 1. - vUV.y); int i = int(floor((uKind == 2 ? q.x : q.y) * (uKind == 2 ? uN.x : uN.y))); int g = i ^ (i >> 1); o = vec4(vec3(float(((g >> uBit) & 1) ^ uInv)), 1.); }`;
+const MARK = `#version 300 es
+precision highp float; in vec2 vUV; out vec4 o; uniform vec2 uAt, uPx; uniform float uT;
+void main(){ vec2 d = (vec2(vUV.x, 1. - vUV.y) - uAt) * uPx; float r = length(d), R = 26. + 8. * sin(uT * 7.); float a = smoothstep(1.6, .4, abs(r - R)) + smoothstep(1.4, .3, min(abs(d.x), abs(d.y))) * step(r, 70.) * step(5., r) + smoothstep(2.6, 1.6, r); a = min(a, 1.); if (a < .01) discard; o = vec4(vec3(1.) * a, a); }`;
+
+export class Engine {
+  constructor(canvas, { quality = 1, maxScale = 1 } = {}) {
+    this.canvas = canvas;
+    this.gpu = new GPU(canvas);
+    this.q = quality; this.maxScale = maxScale;
+    this.frame = 0;
+    this.lost = false;
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; this.onlost?.(); });
+    canvas.addEventListener('webglcontextrestored', () => { this.gpu.setup(); this.init(); this.lost = false; this.setRoom(this.roomArgs[0], this.roomArgs[1]); this.onrestored?.(); });
+    this.init();
+  }
+
+  init() {
+    const g = this.gpu;
+    this.library = {}; this.scenePrograms = new Map(); this.stores = new Map(); this.surf = new Map();
+    this.pCombine = g.program(COMBINE, undefined, 'combine');
+    this.pDown = g.program(DOWN, undefined, 'bloom down');
+    this.pUp = g.program(UP, undefined, 'bloom up');
+    this.pFinal = g.program(FINAL, WARP_VS, 'final');
+    this.pScan = g.program(SCAN, undefined, 'scan');
+    this.pMark = g.program(MARK, undefined, 'marker');
+    // 3D value noise packed in one 2D fetch: G is R shifted by one z slice.
+    const n = 256, r = new Float32Array(n * n), d = new Float32Array(n * n * 4);
+    let s = 1234567;
+    for (let i = 0; i < n * n; i++) { s = (Math.imul(s, 1103515245) + 12345) >>> 0; r[i] = ((s >>> 8) & 0xffff) / 65535; }
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const i = y * n + x; d[i * 4] = r[i]; d[i * 4 + 1] = r[((y + 17) % n) * n + ((x + 37) % n)]; d[i * 4 + 3] = 1; }
+    const gl = g.gl;
+    this.noise = g.texture(n, n, { format: 'rgba16f', wrap: 'repeat', data: toHalf(d) });
+    this.specData = new Uint8Array(64 * 64);
+    this.spec = g.texture(64, 64, { format: 'r8' });
+    void gl;
+  }
+
+  // ---- shaders ------------------------------------------------------------------
+  program(scene) {
+    const key = scene.shader || scene.id;
+    let p = this.scenePrograms.get(key);
+    if (!p) { p = this.gpu.program(HEAD + scene.glsl + MAIN, undefined, key); this.scenePrograms.set(key, p); }
+    return p;
+  }
+  ready(id) { return !!byId[id] && this.program(byId[id]).ready(); }
+  /** Scenes this machine cannot run are quietly left out of the show. */
+  broken(id) { return !!this.condemned?.has(id) || !!this.scenePrograms.get(byId[id]?.shader || id)?.failed; }
+  condemn(id) { (this.condemned ||= new Set()).add(id); }
+  /** Compile one waiting shader. Call on quiet frames; returns true when all are done. */
+  warm(first = []) {
+    for (const id of [...first, ...SCENES.map((s) => s.id)]) {
+      const key = byId[id]?.shader || id;
+      if (byId[id] && !this.scenePrograms.has(key)) { this.program(byId[id]); return false; }
+    }
+    let done = true;
+    for (const p of this.scenePrograms.values()) if (!p.ready() && !p.failed) done = false;
+    return done;
+  }
+
+  // ---- room -----------------------------------------------------------------------
+  setRoom(surfaces, opts = {}) {
+    this.roomArgs = [surfaces, opts];
+    const aspect = this.canvas.width / this.canvas.height;
+    this.room = solveRoom(surfaces.slice(0, MAX_SURFACES), { ...opts, aspect });
+    this.routing = opts.routing || 'world';
+    const fr = this.room.frames;
+    this.views = fr.map((f, i) => {
+      if (this.routing === 'world') return { ...f, eye: this.room.eye };
+      const s = soloFrame(f);
+      if (this.routing === 'mirror' && i % 2) { // odd walls are reflections
+        s.O = v3.add(s.O, s.U); s.U = v3.mul(s.U, -1);
+        s.flatO = [s.flatO[0] + s.flatU[0], s.flatO[1] + s.flatU[1]]; s.flatU = [-s.flatU[0], -s.flatU[1]];
+      }
+      return s;
+    });
+    this.views.forEach((v, i) => {
+      const sh = v.surface.points || SHAPES[v.surface.shape];
+      v.poly = new Float32Array(28); v.polyN = v.surface.shape === 'ellipse' ? 0 : Math.min(14, sh.length);
+      if (v.polyN) v.poly.set(sh.slice(0, 14).flat());
+      v.index = i;
+    });
+    const mx = Math.max(0.5, ...this.views.map((v) => Math.max(...[v.O, v3.add(v.O, v.U), v3.add(v3.add(v.O, v.U), v.V)].map((p) => Math.abs(p[0])))));
+    this.wide = mx * 1.12;
+    this.roomCtx = { views: this.views, bounds: this.routing === 'world' ? this.room.bounds : null, eye: this.room.eye };
+    this.allocate();
+    return this.room;
+  }
+
+  allocate() {
+    const g = this.gpu, H = this.canvas.height, live = new Set();
+    for (const v of this.views) {
+      live.add(v.id);
+      const cap = Math.min(2560, g.maxTex);
+      let w = v.px[0] * H, h = v.px[1] * H; const k = Math.min(1, cap / Math.max(w, h)) * this.maxScale;
+      w = Math.max(48, Math.ceil((w * k) / 16) * 16); h = Math.max(48, Math.ceil((h * k) / 16) * 16);
+      const old = this.surf.get(v.id);
+      if (old && old.w === w && old.h === h) continue;
+      this.release(old);
+      const s = { w, h, A: g.target(w, h, { depth: true }), B: null, fb: g.pingpong(w, h), bloom: [] };
+      let bw = w, bh = h;
+      for (let i = 0; i < BLOOM && Math.min(bw, bh) > 12; i++) { bw >>= 1; bh >>= 1; s.bloom.push(g.target(bw, bh)); }
+      this.surf.set(v.id, s);
+    }
+    for (const [id, s] of this.surf) if (!live.has(id)) { this.release(s); this.surf.delete(id); }
+  }
+  release(s) { if (!s) return; [s.A, s.B, s.fb, ...s.bloom].forEach((t) => this.gpu.free(t)); }
+
+  resize(w, h) {
+    if (this.canvas.width === w && this.canvas.height === h) return;
+    this.canvas.width = w; this.canvas.height = h;
+    if (this.roomArgs) this.setRoom(...this.roomArgs);
+  }
+
+  // ---- frame -------------------------------------------------------------------------
+  uploadSpectrum(sig) {
+    const gl = this.gpu.gl, d = this.specData;
+    // Shift history one row about 45 times a second, whatever the frame rate.
+    this.specClock = (this.specClock || 0) + sig.dt;
+    while (this.specClock > 1 / 45) { this.specClock -= 1 / 45; d.copyWithin(64, 0, 63 * 64); }
+    for (let i = 0; i < 64; i++) d[i] = clamp(sig.spectrum[i]) * 255;
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.spec.tex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 64, gl.RED, gl.UNSIGNED_BYTE, d);
+  }
+
+  common(sig, look) {
+    const pal = new Float32Array(15);
+    look.palette.forEach((c, i) => pal.set(c, i * 3));
+    return {
+      uSpec: this.spec, uNoiseTex: this.noise, uPal: pal, uQ: 0.62 + 0.38 * this.q,
+      uTime: sig.time, uFlow: sig.flow, uBeat: sig.beat, uBar: sig.bar, uPhrase: look.hueShift || 0,
+      uKick: sig.kick, uSnare: sig.snare, uHat: sig.hat, uPulse: sig.pulse, uBand: sig.bands, uAir: sig.air,
+      uEnergy: sig.energy, uTension: sig.tension, uDrop: sig.dropAge, uDropAmt: sig.dropAmt,
+      uLead: sig.lead, uLeadAmt: sig.leadAmt, uNoise: sig.noise, uKicks: sig.kicks,
+      uCam: m3.toGL(look.cam.R), uCamT: look.cam.T,
+    };
+  }
+  viewUniforms(v) {
+    return { uO: v.O, uU: v.U, uV: v.V, uN: v.N, uEye: v.eye, uFO: v.flatO, uFU: v.flatU, uFV: v.flatV, uSize: v.size, uPolyN: v.polyN, uPoly: v.poly, uSurf: v.index };
+  }
+
+  layerState(layer) {
+    let s = this.stores.get(layer.key);
+    if (!s) { s = { store: {}, scene: layer.scene }; this.stores.set(layer.key, s); }
+    s.seen = this.frame;
+    return s;
+  }
+
+  drawLayer(layer, slot, sig, common) {
+    const g = this.gpu, scene = byId[layer.scene], st = this.layerState(layer), p = this.program(scene);
+    if (!p.ready()) return false;
+    const ctx = { gpu: g, sig, g: layer.genes, seed: layer.seed, dt: sig.dt, store: st.store, room: this.roomCtx, wide: this.wide, q: this.q, library: this.library, head: HEAD, common };
+    if (scene.step && st.stepped !== this.frame) { st.stepped = this.frame; scene.step(ctx); }
+    const extra = { ...(scene.uniforms?.(ctx) || {}), ...(scene.prepare?.(ctx) || {}) };
+    const scale = scene.mesh || scene.particles ? Math.max(this.q, 0.75) : this.q;
+    for (const v of this.views) {
+      const s = this.surf.get(v.id);
+      if (slot === 'B' && !s.B) s.B = g.target(s.w, s.h, { depth: true });
+      const T = s[slot], w = Math.max(32, Math.round(s.w * scale)), h = Math.max(32, Math.round(s.h * scale));
+      const part = { fbo: T.fbo, tex: T.tex, rb: T.rb, w, h };
+      s[`use${slot}`] = [w / s.w, h / s.h];
+      const seed = this.routing === 'solo' ? layer.seed + v.index * 0.137 : layer.seed;
+      const u = { ...common, ...this.viewUniforms(v), uRes: [w, h], uSeed: seed, uG: layer.genes, ...extra };
+      g.bind(part); p.use(u); g.quad();
+      if (scene.after) { ctx.common = { ...u }; scene.after(ctx, part, v); }
+    }
+    return true;
+  }
+
+  render(sig, look) {
+    if (this.lost || !this.room) return;
+    const g = this.gpu, gl = g.gl;
+    this.frame++;
+    gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
+    if (look.scan) return this.renderScan(look.scan);
+    this.uploadSpectrum(sig);
+    const common = this.common(sig, look);
+    const test = look.test === 'grid';
+    if (!test) {
+      if (look.freeze && this.drawn) { /* hold the last picture */ } else {
+        this.drawn = this.drawLayer(look.layer, 'A', sig, common);
+        const hasB = look.from && look.mix < 1 && this.drawLayer(look.from, 'B', sig, common);
+        const post = look.post, k = sig.dt * 60;
+        const lamp = look.lamp || [1.2 * Math.sin(sig.flow * 0.5), 0.6 * Math.cos(sig.flow * 0.37)];
+        for (const v of this.views) {
+          const s = this.surf.get(v.id), vu = this.viewUniforms(v);
+          g.bind(s.fb.write);
+          this.pCombine.use({
+            ...common, ...vu, uSeed: look.layer.seed, uA: s.A, uB2: hasB ? s.B : null, uPrev: s.fb.read, uUseA: s.useA || [1, 1], uUseB: s.useB || [1, 1],
+            uTexA: [s.w * (s.useA?.[0] || 1), s.h * (s.useA?.[1] || 1)], uHasB: hasB ? 1 : 0, uMix: look.mix, uWipe: look.wipe || 0, uDecay: Math.pow(post.trail, k), uZoom: post.zoom * k, uSpin: post.spin * k,
+            uSharp: (s.useA?.[0] || 1) < 0.98 ? 0.55 : 0, uOver: look.over, uLampP: lamp,
+          });
+          g.quad(); s.fb.swap();
+          let src = s.fb.read;
+          s.bloom.forEach((b, i) => { g.bind(b); this.pDown.use({ uS: src, uT: [1 / src.w, 1 / src.h], uFirst: i ? 0 : 1 }); g.quad(); src = b; });
+          g.blend('add');
+          for (let i = s.bloom.length - 1; i > 0; i--) { const a = s.bloom[i], b = s.bloom[i - 1]; g.bind(b); this.pUp.use({ uS: a, uT: [1 / a.w, 1 / a.h], uK: 0.86, uStreak: post.streak }); g.quad(); }
+          g.blend(null);
+        }
+      }
+    }
+    g.bind(null, true);
+    gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    const post = look.post;
+    for (const v of this.views) {
+      const s = this.surf.get(v.id), sf = v.surface;
+      this.pFinal.use({
+        ...common, ...this.viewUniforms(v), uSeed: 0.5, uH: m3.toGL(v.H), uHasWarp: sf.warp ? 1 : 0, uWarp: sf.warp ? sf.warp.flat() : new Float32Array(32),
+        uImg: s.fb.read, uGlow: s.bloom[0], uGrade: [post.exposure, post.saturation, post.contrast, post.bloom], uFx: [post.aberration, post.glitch, post.ripple, post.grain],
+        uMaster: [look.master, look.flash, look.strobe, look.gamma || 2.2], uTint: sf.tint, uGain: sf.gain, uFeather: sf.feather, uEdit: look.edit || 0, uGridOnly: test ? 1 : 0,
+      });
+      gl.drawArrays(gl.TRIANGLES, 0, 28 * 28 * 6);
+    }
+    if (look.mark) { g.blend('alpha'); this.pMark.use({ uAt: look.mark, uPx: [this.canvas.width, this.canvas.height], uT: sig.time }); g.quad(); g.blend(null); }
+    if (this.frame % 60 === 0) for (const [k, s] of this.stores) if (this.frame - s.seen > 90) { byId[s.scene].dispose?.({ gpu: g, store: s.store }); this.stores.delete(k); }
+  }
+
+  renderScan({ step, plan }) {
+    const g = this.gpu; g.bind(null);
+    this.pScan.use({ uN: [plan.nx, plan.ny], uKind: { white: 0, black: 1, x: 2, y: 3 }[step.kind], uBit: step.bit || 0, uInv: step.inv || 0 });
+    g.quad();
+  }
+
+  /** Keep the frame rate. Called once per displayed frame with its duration. */
+  govern(ms, target = 1000 / 60) {
+    const gv = (this.gv ||= { avg: target, good: 0, bad: 0, cap: 1, hold: 0 });
+    if (ms > 250) return; // tab switch, not load
+    gv.avg += (ms - gv.avg) * 0.05;
+    if (gv.hold > 0) { gv.hold--; return; }
+    if (gv.avg > target * 1.22) { gv.good = 0; if (++gv.bad > 24 && this.q > 0.34) { gv.cap = Math.min(gv.cap, this.q - 0.02); this.q = Math.max(0.34, this.q * 0.88); gv.bad = 0; gv.hold = 30; } } else if (gv.avg < target * 1.08) {
+      gv.bad = 0;
+      if (++gv.good > 420 && this.q < Math.min(1, gv.cap)) { this.q = Math.min(1, gv.cap, this.q * 1.06); gv.good = 0; gv.hold = 30; }
+      if (gv.good > 3600) { gv.cap = 1; gv.good = 0; } // try again once a minute
+    }
+  }
+}
+
+function toHalf(f) {
+  const out = new Uint16Array(f.length), b = new ArrayBuffer(4), F = new Float32Array(b), I = new Uint32Array(b);
+  for (let i = 0; i < f.length; i++) { F[0] = f[i]; const x = I[0], e = ((x >> 23) & 255) - 112; out[i] = e <= 0 ? 0 : e >= 31 ? 0x7bff : ((x >> 16) & 0x8000) | (e << 10) | ((x >> 13) & 1023); }
+  return out;
+}

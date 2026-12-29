@@ -1,0 +1,295 @@
+// The remote. Holds no truth of its own: it mirrors the stage, sends requests, and
+// stays out of the way of the finger that is currently dragging something.
+
+import { RemoteLink, validCode } from './core/link.js';
+import { clamp } from './core/math.js';
+import { MAX_SURFACES, SHAPES, makeSurface, snapCorner } from './map/geometry.js';
+import { SCENES, GROUPS, KNOBS, byId } from './scenes/index.js';
+import { SCHEMES, makePalette, toCss } from './show/palette.js';
+import { defaults, patch, sanitise } from './show/state.js';
+import { qrSvg } from './ui/qr.js';
+import { openScan } from './ui/scan-ui.js';
+
+const $ = (id) => document.getElementById(id);
+const h = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) { if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v); }
+  e.append(...kids.filter((k) => k !== null && k !== undefined)); return e;
+};
+let show = defaults(), info = {}, now = {}, link, tab = 'live', frameSrc = '';
+const touched = new Map(); // path -> time, so an echo never fights a moving finger
+
+// ---- connection -------------------------------------------------------------------------
+const params = new URLSearchParams(location.hash.slice(1));
+let code = params.get('r'); try { code ||= localStorage.getItem('umbra.last'); } catch { /* private mode */ }
+const via = params.get('via') || '';
+$('code-form').addEventListener('submit', (e) => { e.preventDefault(); const c = $('code').value.trim().toLowerCase(); if (!validCode(c)) { $('connect-msg').textContent = 'That code does not look right. It is ten letters and numbers.'; return; } location.hash = `r=${c}`; location.reload(); });
+if (validCode(code)) connect(); else { $('connect-msg').textContent = 'Your show, in your hand.'; $('code-form').hidden = false; }
+
+function connect() {
+  try { localStorage.setItem('umbra.last', code); } catch { /* private mode */ }
+  link = new RemoteLink(code, via);
+  link.on('message', receive);
+  link.on('up', (up) => { document.body.classList.toggle('lost', !up); if (up) { $('connect').hidden = true; $('app').hidden = false; if (tab === 'walls') edit(true); } else toast('Lost the stage. Reconnecting.', 60000); if (up) toast(''); });
+  link.start();
+  setTimeout(() => { if (!link.up) { $('connect-msg').textContent = 'Still looking. Check that Umbra is open on the stage screen.'; $('code-form').hidden = false; } }, 7000);
+}
+const cmd = (name, v) => link?.send({ t: 'cmd', name, v });
+const queue = new Map(); let flushing = false;
+/** Optimistic, throttled write. The stage validates and echoes. */
+function set(path, value) {
+  show = patch(show, path, value); touched.set(path.split('.')[0], performance.now());
+  queue.set(path, value);
+  if (!flushing) { flushing = true; setTimeout(() => { flushing = false; for (const [p, v] of queue) link?.send({ t: 'set', path: p, value: v }); queue.clear(); }, 33); }
+}
+
+function receive(m) {
+  if (m.t === 'state') {
+    const next = sanitise(m.show);
+    for (const [k, t] of touched) { if (performance.now() - t < 700) next[k] = show[k]; else touched.delete(k); }
+    show = next; refresh();
+  } else if (m.t === 'tick') { now = m; tick(); } else if (m.t === 'frame') { if (typeof m.src === 'string' && m.src.startsWith('data:image/jpeg')) { frameSrc = m.src; $('frame').src = frameSrc; editor.frame(); } } else if (m.t === 'info') { info = m; renderSound(); renderSetup(); } else if (m.t === 'toast') toast(m.text);
+  else if (m.t === 'taps') $('tap').textContent = m.n >= 4 ? 'Locked, keep tapping' : `Tap ${4 - m.n} more`;
+  else if (m.t === 'scanned') scanReply?.(m.i);
+}
+let scanReply = null;
+function toast(text, ms = 4200) { const t = $('toast'); t.textContent = text || ''; t.hidden = !text; clearTimeout(toast.t); if (text) toast.t = setTimeout(() => { t.hidden = true; }, ms); }
+const buzz = (n = 8) => navigator.vibrate?.(n);
+
+// ---- live readout --------------------------------------------------------------------------
+$('phrase').append(...Array.from({ length: 32 }, () => h('i')));
+let palKey = '', lastScene = '', lastNext = '', beatAt = 0;
+function tick() {
+  const b = $('bpm'); b.textContent = now.bpm ? Math.round(now.bpm) : '000'; b.classList.toggle('unsure', !(now.conf > 0.4 && now.bpm));
+  $('note').textContent = now.note;
+  $('now').textContent = [byId[now.scene]?.name, now.next && byId[now.next] ? `then ${byId[now.next].name}` : ''].filter(Boolean).join(', ');
+  const p = Math.floor(now.phrase); const ph = $('phrase'); ph.classList.toggle('build', now.state === 'build');
+  if (ph.dataset.p !== String(p)) { ph.dataset.p = p; [...ph.children].forEach((c, i) => c.classList.toggle('on', i <= p && now.state !== 'silence')); }
+  const k = now.pal.join(); if (k !== palKey) { palKey = k; const s = document.documentElement.style; s.setProperty('--key', legible(now.pal[0])); s.setProperty('--accent', legible(now.pal[1])); }
+  beatAt = performance.now();
+  for (const el of document.querySelectorAll('[data-hold]')) el.classList.toggle('on', !!now.hold[el.dataset.hold]);
+  $('metro').checked = !!now.hold.metronome;
+  if (tab === 'sound') { [...$('meters').children].forEach((m, i) => { m.style.transform = `scaleY(${Math.max(0.03, now.bands[i] || 0)})`; }); hearing(); }
+  if (tab === 'scenes' && (now.scene !== lastScene || now.next !== lastNext)) { lastScene = now.scene; lastNext = now.next; markScenes(); renderShape(); } else if (tab === 'scenes') syncShape();
+}
+/** Black text sits on these colours, so very dark ones are lifted. */
+function legible(css) { const c = css.match(/\d+/g).map(Number), l = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; const f = l < 120 ? (120 - l) / 255 : 0; return `rgb(${c.map((v) => Math.round(v + (255 - v) * f)).join(' ')})`; }
+(function pump() { // the tempo number breathes with the kick, on the phone's own clock
+  requestAnimationFrame(pump);
+  if (!now.bpm || document.hidden) return;
+  const beat = now.beat + ((performance.now() - beatAt) / 60000) * now.bpm; $('bpm').style.setProperty('--beat', (Math.exp(-(beat % 1) * 5) * (now.conf > 0.4 ? 1 : 0)).toFixed(3));
+})();
+
+// ---- building blocks ----------------------------------------------------------------------------
+function slider({ label, path, min = 0, max = 1, step = 0.01, show: fmt = (v) => `${Math.round(v * 100)}%`, get, set: put }) {
+  const read = get || (() => path.split('.').reduce((o, k) => o[k], show));
+  const out = h('output'), input = h('input', { type: 'range', min, max, step, 'aria-label': label });
+  const paint = () => { out.textContent = fmt(+input.value); input.style.setProperty('--v', `${((input.value - min) / (max - min)) * 100}%`); };
+  input.addEventListener('input', () => { paint(); input.dataset.t = performance.now(); (put || ((v) => set(path, v)))(+input.value); });
+  const el = h('label', { className: 'slider' }, h('span', {}, label), out, input);
+  el.sync = () => { if (performance.now() - (input.dataset.t || 0) < 700) return; const v = read(); if (v !== undefined && +input.value !== v) input.value = v; paint(); };
+  el.sync(); return el;
+}
+const synced = []; const add = (host, ...els) => { host.append(...els); synced.push(...els); };
+function choice(host, options, value, onpick) { host.replaceChildren(...options.map(([id, label, extra]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(id === value), onclick: () => { buzz(); onpick(id); } }, extra || '', label))); }
+
+add($('live-sliders'),
+  slider({ label: 'Intensity', path: 'intensity' }), slider({ label: 'Speed', path: 'speed', min: 0.2, max: 2.5, show: (v) => `${v.toFixed(2)}×` }), slider({ label: 'Trails', path: 'trails' }),
+  slider({ label: 'Glow', path: 'glow' }), slider({ label: 'Light along the walls', path: 'outline' }), slider({ label: 'Brightness', path: 'master' }));
+add($('sync'), slider({ label: 'Delay', path: 'audio.latency', min: 0, max: 800, step: 5, show: (v) => `${v} ms` }));
+add($('sound-sliders'), slider({ label: 'Beat sensitivity', path: 'audio.sensitivity', min: 0.4, max: 2.5, show: (v) => `${v.toFixed(2)}×` }));
+document.querySelectorAll('[data-cmd]').forEach((b) => b.addEventListener('click', () => { buzz(b.dataset.cmd === 'drop' ? 30 : 10); cmd(b.dataset.cmd); }));
+document.querySelectorAll('[data-hold]').forEach((b) => {
+  const name = b.dataset.hold; let last = 0;
+  const off = () => { if (!b.classList.contains('locked')) { b.classList.remove('on'); cmd(name, false); } };
+  b.addEventListener('pointerdown', (e) => {
+    b.setPointerCapture(e.pointerId); buzz(15);
+    if (b.classList.contains('locked')) { b.classList.remove('locked', 'on'); cmd(name, false); last = 0; return; }
+    if (e.timeStamp - last < 350) b.classList.add('locked'); last = e.timeStamp; b.classList.add('on'); cmd(name, true);
+  });
+  b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off);
+  b.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); const on = b.classList.toggle('locked'); b.classList.toggle('on', on); cmd(name, on); } });
+});
+$('metro').addEventListener('change', (e) => cmd('metronome', e.target.checked));
+$('tap').addEventListener('pointerdown', () => { buzz(); cmd('tap'); clearTimeout(tapT); tapT = setTimeout(() => { $('tap').textContent = 'Tap tempo'; }, 2500); }); let tapT;
+document.querySelector('[data-bind=auto]').addEventListener('change', (e) => set('auto', e.target.checked));
+
+function renderSchemes() {
+  $('schemes').replaceChildren(...[{ id: 'auto', name: 'Follow the music' }, ...SCHEMES].map((s) => {
+    const p = s.id === 'auto' ? null : makePalette(s.id, { seed: 0.5 }).map(toCss);
+    return h('button', { className: 'chip', type: 'button', role: 'radio', 'aria-checked': String(show.scheme === s.id), onclick: () => { buzz(); set('scheme', s.id); renderSchemes(); } }, p ? h('i', { style: `background:linear-gradient(90deg,${p[3]},${p[0]} 35%,${p[1]} 65%,${p[4]})` }) : '', s.name);
+  }));
+}
+
+// ---- scenes --------------------------------------------------------------------------------------
+function renderScenes() {
+  $('scene-list').replaceChildren(...GROUPS.flatMap((g) => [h('h2', {}, g.name), h('div', { className: 'scenes' }, ...g.ids.map((id) => {
+    const s = byId[id], love = show.love.includes(id), off = show.off.includes(id);
+    return h('div', { className: `scene${off ? ' off' : ''}`, 'data-id': id },
+      h('button', { className: 'play', type: 'button', onclick: () => { buzz(); cmd('scene', { id }); toast(`${s.name} on the next beat`, 1500); } }, h('img', { src: `thumbs/${id}.jpg`, alt: '', loading: 'lazy', width: 320, height: 180 }), h('b', {}, s.name), h('small', {}, s.about)),
+      h('div', { className: 'tools' },
+        h('button', { type: 'button', 'aria-pressed': String(love), onclick: () => { set('love', love ? show.love.filter((x) => x !== id) : [...show.love, id]); renderScenes(); } }, love ? 'Favourite' : 'Favour'),
+        h('button', { type: 'button', 'aria-pressed': String(off), onclick: () => { set('off', off ? show.off.filter((x) => x !== id) : [...show.off, id]); renderScenes(); } }, off ? 'Left out' : 'Leave out')));
+  }))]));
+  markScenes();
+}
+function markScenes() { for (const e of document.querySelectorAll('.scene')) { e.classList.toggle('now', e.dataset.id === now.scene); e.classList.toggle('next', e.dataset.id === now.next && now.next !== now.scene); } }
+let shapeSliders = [];
+function renderShape() {
+  const s = byId[now.scene]; if (!s) return;
+  shapeSliders = (KNOBS[s.id] || []).map(([i, label]) => slider({ label, step: 0.005, show: () => '', get: () => now.genes?.[i], set: (v) => cmd('gene', { i, v }) }));
+  $('shape').replaceChildren(h('h2', {}, `Shape ${s.name}`), ...shapeSliders);
+}
+const syncShape = () => shapeSliders.forEach((x) => x.sync());
+
+// ---- walls ----------------------------------------------------------------------------------------
+const NS = 'http://www.w3.org/2000/svg';
+const svg = (tag, props = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const k in props) e.setAttribute(k, props[k]); e.append(...kids); return e; };
+const editor = {
+  sel: null, corner: -1, grid: false,
+  aspect() { return info.out ? info.out[0] / info.out[1] : 16 / 9; },
+  surface() { return show.surfaces.find((s) => s.id === this.sel) || show.surfaces[0]; },
+  build() {
+    this.W = 1600; this.H = 1600 / this.aspect();
+    this.img = svg('image', { width: this.W, height: this.H, opacity: 0.85 }); this.layer = svg('g');
+    this.root = svg('svg', { viewBox: `-40 -40 ${this.W + 80} ${this.H + 80}`, role: 'application', 'aria-label': 'Drag the corners to match your walls' }, svg('rect', { width: this.W, height: this.H, fill: '#000', stroke: 'rgb(255 255 255 / .25)', 'stroke-width': 2 }), this.img, this.layer);
+    this.loupe = h('div', { className: 'loupe r', hidden: true }); this.lsvg = svg('svg', {}); this.loupe.append(this.lsvg);
+    $('editor').replaceChildren(this.root, this.loupe); this.bind(); this.frame(); this.draw();
+  },
+  frame() { if (this.img && frameSrc) this.img.setAttribute('href', frameSrc); },
+  draw() {
+    if (!this.layer) return; const cur = this.surface(); this.sel = cur?.id; const px = (c) => [c[0] * this.W, c[1] * this.H];
+    this.layer.replaceChildren(...show.surfaces.flatMap((s) => {
+      const on = s.id === this.sel, out = [svg('polygon', { points: s.corners.map((c) => px(c).join()).join(' '), fill: on ? 'rgb(255 255 255 / .05)' : 'none', stroke: on ? '#fff' : 'rgb(255 255 255 / .5)', 'stroke-width': on ? 5 : 3, 'stroke-dasharray': s.on ? 'none' : '14 12' })];
+      if (on) s.corners.forEach((c, i) => { const [x, y] = px(c); out.push(svg('circle', { cx: x, cy: y, r: i === this.corner ? 34 : 24, fill: i === this.corner ? '#fff' : '#000', stroke: '#fff', 'stroke-width': 6 })); });
+      return out;
+    }));
+  },
+  zoom(c) {
+    if (!c) { this.loupe.hidden = true; return; } this.loupe.hidden = false; this.loupe.className = `loupe ${c[0] > 0.5 ? 'l' : 'r'}`;
+    const x = c[0] * this.W, y = c[1] * this.H, r = 70; this.lsvg.setAttribute('viewBox', `${x - r} ${y - r} ${2 * r} ${2 * r}`);
+    this.lsvg.replaceChildren(svg('image', { href: frameSrc, width: this.W, height: this.H }), ...show.surfaces.map((s) => svg('polygon', { points: s.corners.map((p) => `${p[0] * this.W},${p[1] * this.H}`).join(' '), fill: 'none', stroke: '#fff', 'stroke-width': 1.5 })), svg('path', { d: `M${x - r} ${y}H${x + r}M${x} ${y - r}V${y + r}`, stroke: 'rgb(255 255 255 / .5)', 'stroke-width': 0.7 }));
+  },
+  put(corners) { const list = show.surfaces.map((s) => (s.id === this.sel ? { ...s, corners } : s)); set('surfaces', list); this.draw(); },
+  bind() {
+    let drag = null; const at = (e) => { const r = this.root.getBoundingClientRect(), k = (this.W + 80) / r.width; return [((e.clientX - r.left) * k - 40) / this.W, ((e.clientY - r.top) * k - 40) / this.H]; };
+    this.root.addEventListener('pointerdown', (e) => {
+      if (drag) return; const p = at(e), s = this.surface(); let best = -1, bd = 0.09;
+      s?.corners.forEach((c, i) => { const d = Math.hypot(c[0] - p[0], (c[1] - p[1]) / this.aspect()); if (d < bd) { bd = d; best = i; } });
+      if (best < 0) { const hit = show.surfaces.find((q) => inside(p, q.corners)); if (hit) { this.sel = hit.id; renderWall(); } else { this.corner = -1; this.draw(); edit(true); return; } }
+      this.corner = best; this.root.setPointerCapture(e.pointerId); drag = { p, start: this.surface().corners.map((c) => [...c]), i: best }; buzz(); this.draw(); edit(true);
+    });
+    this.root.addEventListener('pointermove', (e) => {
+      if (!drag) return; const p = at(e), dx = p[0] - drag.p[0], dy = p[1] - drag.p[1]; // relative, so the finger never covers its target
+      const c = drag.start.map((q, i) => (drag.i < 0 || i === drag.i ? [clamp(q[0] + dx, -0.3, 1.3), clamp(q[1] + dy, -0.3, 1.3)] : q));
+      if (drag.i >= 0) { const sn = snapCorner(c[drag.i], show.surfaces, this.sel); if (sn.snapped && !drag.snapped) buzz(12); drag.snapped = sn.snapped; c[drag.i] = sn.p; this.zoom(c[drag.i]); }
+      this.put(c);
+    });
+    const end = () => { if (drag) { drag = null; this.zoom(null); edit(true); } }; this.root.addEventListener('pointerup', end); this.root.addEventListener('pointercancel', end);
+  },
+};
+function inside(p, q) { let c = false; for (let i = 0, j = q.length - 1; i < q.length; j = i++) if ((q[i][1] > p[1]) !== (q[j][1] > p[1]) && p[0] < ((q[j][0] - q[i][0]) * (p[1] - q[i][1])) / (q[j][1] - q[i][1]) + q[i][0]) c = !c; return c; }
+function edit(on) { link?.send({ t: 'edit', on, grid: editor.grid, sel: editor.corner >= 0 ? { id: editor.sel, corner: editor.corner } : null }); }
+setInterval(() => { if (tab === 'walls' && link?.up && !document.hidden) edit(true); }, 4000);
+
+function renderWall() {
+  editor.draw(); const s = editor.surface();
+  $('wall-row').replaceChildren(
+    h('button', { className: 'btn small primary', type: 'button', onclick: startScan }, 'Scan the room'),
+    h('button', { className: 'btn small', type: 'button', disabled: show.surfaces.length >= MAX_SURFACES, onclick: () => { const n = show.surfaces.length, o = 0.08 + 0.05 * n; const w = makeSurface([[o + 0.2, o + 0.15], [o + 0.5, o + 0.15], [o + 0.5, o + 0.6], [o + 0.2, o + 0.6]], { name: `Wall ${n + 1}` }); editor.sel = w.id; set('surfaces', [...show.surfaces, w]); renderWall(); } }, 'Add a wall'),
+    h('button', { className: 'btn small', type: 'button', 'aria-pressed': String(editor.grid), onclick: () => { editor.grid = !editor.grid; edit(true); renderWall(); } }, editor.grid ? 'Show the picture' : 'Test grid'));
+  if (!s) return;
+  const upd = (o) => { set('surfaces', show.surfaces.map((q) => (q.id === s.id ? { ...q, ...o } : q))); };
+  const cur = () => editor.surface();
+  const nudge = (label, dx, dy) => { let t; const go = () => { const c = cur().corners.map((q, i) => (editor.corner < 0 || i === editor.corner ? [q[0] + dx / (info.out?.[0] || 1920), q[1] + dy / (info.out?.[1] || 1080)] : q)); editor.put(c); edit(true); }; return h('button', { type: 'button', onclick: (e) => { if (e.detail === 0) go(); }, onpointerdown: () => { go(); t = setTimeout(() => { t = setInterval(go, 50); }, 350); }, onpointerup: () => { clearTimeout(t); clearInterval(t); }, onpointerleave: () => { clearTimeout(t); clearInterval(t); }, onpointercancel: () => { clearTimeout(t); clearInterval(t); } }, label); };
+  const shapes = h('div', { className: 'seg', role: 'radiogroup', 'aria-label': 'Shape' }), route = h('div', { className: 'seg', role: 'radiogroup', 'aria-label': 'How walls share the picture' });
+  choice(shapes, Object.keys(SHAPES).map((k) => [k, { quad: 'Rectangle', triangle: 'Triangle', hexagon: 'Hexagon', diamond: 'Diamond', arch: 'Arch', ellipse: 'Circle' }[k]]), s.shape, (k) => { upd({ shape: k, points: null }); renderWall(); });
+  choice(route, [['world', 'One world'], ['mirror', 'Mirrored'], ['solo', 'Each its own']], show.routing, (k) => { set('routing', k); renderWall(); });
+  const curved = !!s.warp;
+  $('wall-panel').replaceChildren(
+    h('div', { className: 'nudge' }, nudge('Left', -1, 0), nudge('Up', 0, -1), nudge('Down', 0, 1), nudge('Right', 1, 0)),
+    h('p', { className: 'fine' }, editor.corner >= 0 ? 'Nudging one corner, one pixel at a time.' : 'Tap a corner to fine-tune it, or nudge the whole wall.'),
+    h('h2', {}, show.surfaces.length > 1 ? s.name : 'Shape'), shapes,
+    h('div', { className: 'group' },
+      slider({ label: 'Brightness on this wall', min: 0.1, max: 3, get: () => cur()?.gain, set: (v) => upd({ gain: v }) }),
+      slider({ label: 'Soft edge', min: 0, max: 0.2, step: 0.002, show: (v) => (v < 0.003 ? 'Off' : `${Math.round(v * 500)}%`), get: () => cur()?.feather, set: (v) => upd({ feather: v }) }),
+      slider({ label: 'Curve sideways', min: -1, max: 1, show: (v) => v.toFixed(2), get: () => (curved ? s.warp[1][1] / 0.09 : 0), set: (v) => bend(upd, cur(), 'x', v) }),
+      slider({ label: 'Curve up and down', min: -1, max: 1, show: (v) => v.toFixed(2), get: () => (curved ? s.warp[4][0] / 0.09 : 0), set: (v) => bend(upd, cur(), 'y', v) }),
+      slider({ label: 'Real width, if you know it', min: 0, max: 1000, step: 5, show: (v) => (v ? `${(v / 100).toFixed(2)} m` : 'Not set'), get: () => cur()?.widthCm, set: (v) => upd({ widthCm: v }) })),
+    h('div', { className: 'row wrap', style: 'margin-top:12px' },
+      h('button', { className: 'btn small', type: 'button', onclick: () => editor.put([[0.02, 0.02], [0.98, 0.02], [0.98, 0.98], [0.02, 0.98]]) }, 'Fill the picture'),
+      h('button', { className: 'btn small', type: 'button', disabled: show.surfaces.length < 2, onclick: () => { set('surfaces', show.surfaces.filter((q) => q.id !== s.id)); editor.sel = null; editor.corner = -1; renderWall(); } }, 'Remove this wall')),
+    h('h2', {}, 'Across the walls'), route);
+}
+/** Bow a wall for columns and curved plaster: a bicubic sheet with moved middle rows. */
+function bend(upd, s, axis, v) {
+  const old = s.warp, bx = axis === 'x' ? v * 0.09 : old ? old[1][1] : 0, by = axis === 'y' ? v * 0.09 : old ? old[4][0] : 0;
+  const mid = (i) => i === 1 || i === 2;
+  upd({ warp: Math.abs(bx) + Math.abs(by) < 0.002 ? null : Array.from({ length: 16 }, (_, k) => { const x = k % 4, y = k >> 2; return [mid(y) ? by : 0, mid(x) ? bx : 0]; }) });
+}
+function startScan() {
+  edit(false);
+  openScan({
+    host: $('scan'), toast, step: (i) => new Promise((ok, no) => { const t = setTimeout(() => no(new Error('timeout')), 4000); scanReply = (j) => { if (j === i) { clearTimeout(t); ok(); } }; link.send({ t: 'scan', step: i }); }),
+    stop: () => link.send({ t: 'scan', step: -1 }), out: info.out || [1920, 1080],
+    use: (found) => { set('surfaces', found.map((f, i) => makeSurface(f.corners, { name: `Wall ${i + 1}` }))); editor.sel = null; editor.corner = -1; renderWall(); toast(found.length > 1 ? `${found.length} walls mapped and joined` : 'Wall mapped'); },
+    done: () => { if (tab === 'walls') edit(true); },
+  });
+}
+
+// ---- sound -------------------------------------------------------------------------------------------
+$('meters').append(...Array.from({ length: 5 }, () => h('i')));
+function renderSound() {
+  if ($('source').contains(document.activeElement) && document.activeElement.matches('select')) return;
+  choice($('source'), [['mic', 'Microphone'], ...(info.canTab ? [['tab', 'Browser tab']] : []), ['file', 'Audio file'], ['demo', 'Demo track'], ['none', 'Off']], info.sound ? show.audio.source : 'none', (v) => link.send({ t: 'source', v }));
+  const d = info.devices || [];
+  $('device-row').replaceChildren(...(show.audio.source === 'mic' && d.length > 1 ? [h('label', { className: 'field' }, h('span', {}, 'Input'), h('select', { onchange: (e) => link.send({ t: 'source', v: 'mic', device: e.target.value }) }, ...d.map((x) => h('option', { value: x.id, selected: x.id === show.audio.device }, x.label))))] : []));
+}
+function hearing() {
+  $('hear').textContent = !info.sound ? 'Nothing connected yet.' : now.quiet ? 'Connected, but hearing silence. Is the music playing, and is the right input picked?' : now.conf > 0.55 ? `Locked at ${now.bpm} BPM${now.key ? `, ${now.key}` : ''}.` : 'Hearing music, finding the beat.';
+}
+
+// ---- setup --------------------------------------------------------------------------------------------
+let setupSliders = [];
+function renderSetup() {
+  if (tab !== 'setup') return;
+  const pad = h('div', { className: 'sweet', role: 'application', 'aria-label': 'Where the audience stands' }), dot = h('i'); pad.append(dot);
+  const place = () => { dot.style.left = `${50 + show.output.sweet[0] * 46}%`; dot.style.top = `${50 - show.output.sweet[1] * 40}%`; }; place();
+  const move = (e) => { const r = pad.getBoundingClientRect(); set('output', { ...show.output, sweet: [clamp(((e.clientX - r.left) / r.width - 0.5) / 0.46, -1, 1), clamp((0.5 - (e.clientY - r.top) / r.height) / 0.4, -1, 1), show.output.sweet[2]] }); place(); };
+  pad.addEventListener('pointerdown', (e) => { pad.setPointerCapture(e.pointerId); move(e); pad.onpointermove = move; }); pad.addEventListener('pointerup', () => { pad.onpointermove = null; });
+  setupSliders = [
+    slider({ label: 'Distance to the wall', min: 0.4, max: 3, show: (v) => `${v.toFixed(1)}×`, get: () => show.output.sweet[2], set: (v) => set('output', { ...show.output, sweet: [show.output.sweet[0], show.output.sweet[1], v] }) }),
+    slider({ label: 'Throw ratio', path: 'output.throwRatio', min: 0.2, max: 3, show: (v) => `${v.toFixed(2)} : 1` }),
+    slider({ label: 'Gamma', path: 'output.gamma', min: 1.4, max: 3, show: (v) => v.toFixed(2) }),
+    slider({ label: 'Largest picture size', path: 'output.maxScale', min: 0.4, max: 1 })];
+  const safe = h('input', { type: 'checkbox', checked: show.safe, onchange: (e) => set('safe', e.target.checked) });
+  $('setup').replaceChildren(
+    h('h2', {}, 'More phones'), (() => { const b = h('div', { className: 'pairbox' }); const q = h('div'); q.innerHTML = info.url ? qrSvg(info.url) : ''; b.append(q, h('div', {}, h('p', {}, 'Anyone who scans this can run the show.'), h('p', { className: 'fine' }, `Code ${info.code || ''}`))); return b; })(),
+    h('label', { className: 'switch' }, h('span', {}, h('strong', {}, 'Guest-safe flashing'), h('small', {}, 'Never more than three flashes a second. Leave this on unless you know your crowd.')), safe),
+    h('h2', {}, 'Where the crowd stands'), h('p', { className: 'fine' }, 'The 3D illusion is drawn for one viewpoint. Put it where most people are.'), pad, setupSliders[0],
+    h('h2', {}, 'Projector'), h('p', { className: 'fine' }, 'Throw ratio is on the spec sheet: distance divided by picture width. It makes the 3D geometry exact.'), ...setupSliders.slice(1),
+    h('h2', {}, 'This show'), h('div', { className: 'row wrap' },
+      h('button', { className: 'btn small', type: 'button', onclick: () => { const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(show, null, 1)], { type: 'application/json' })), download: 'umbra-show.json' }); a.click(); } }, 'Save to a file'),
+      h('button', { className: 'btn small', type: 'button', onclick: () => $('load-file').click() }, 'Load a file'),
+      h('button', { className: 'btn small', type: 'button', onclick: (e) => { if (e.target.dataset.sure) { link.send({ t: 'load', show: defaults() }); e.target.textContent = 'Start over'; delete e.target.dataset.sure; } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to erase'; setTimeout(() => { e.target.textContent = 'Start over'; delete e.target.dataset.sure; }, 3000); } } }, 'Start over')),
+    h('h2', {}, 'Health'), h('dl', { className: 'facts' }, h('dt', {}, 'Speed'), h('dd', { id: 'f-fps' }, ''), h('dt', {}, 'Output'), h('dd', {}, info.out ? info.out.join(' × ') : ''), h('dt', {}, 'Graphics'), h('dd', {}, info.gpu || '')));
+}
+setInterval(() => { const f = $('f-fps'); if (f && now.fps) f.textContent = `${now.fps} frames a second, detail ${Math.round(now.q * 100)}%`; }, 500);
+$('load-file').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const j = JSON.parse(await f.text()); if (!j || !Array.isArray(j.surfaces)) throw 0; link.send({ t: 'load', show: j }); toast('Show loaded'); } catch { toast('That is not an Umbra show file.'); } });
+
+// ---- tabs ------------------------------------------------------------------------------------------------
+function go(t) {
+  if (tab === 'walls' && t !== 'walls') { editor.grid = false; edit(false); }
+  tab = t; for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === t));
+  for (const s of document.querySelectorAll('#tabs > section')) s.hidden = s.id !== `t-${t}`; $('tabs').scrollTop = 0;
+  if (t === 'walls') { editor.build(); renderWall(); edit(true); } if (t === 'setup') renderSetup(); if (t === 'sound') renderSound(); if (t === 'scenes') { renderScenes(); renderShape(); }
+}
+document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { buzz(4); go(b.dataset.tab); }));
+let sig0 = '';
+function refresh() {
+  synced.forEach((s) => s.sync()); document.querySelector('[data-bind=auto]').checked = show.auto;
+  const sig1 = JSON.stringify([show.scheme, show.love, show.off]); if (sig1 !== sig0) { sig0 = sig1; renderSchemes(); if (tab === 'scenes') renderScenes(); }
+  if (tab === 'walls') editor.draw(); if (tab === 'setup') setupSliders.forEach((s) => s.sync());
+}
+renderSchemes(); void SCENES;
+globalThis.remote = { get show() { return show; }, get now() { return now; }, get info() { return info; }, go };
