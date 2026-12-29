@@ -20,7 +20,7 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 export const V = { sub, add, mul, dot, len, cross, unit, lerp: (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t] };
 
 /** Spare bones after the hair, for whatever dangles. */
-export const EXTRA = 8;
+export const EXTRA = 24;
 
 export class Rig {
   constructor(ch, rig) {

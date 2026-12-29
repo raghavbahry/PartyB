@@ -4,13 +4,14 @@ import { cathedral, kinetic, tunnel } from './architecture.js';
 import { ferro, fractal, singularity, storm } from './matter.js';
 import { hyperbolic, lasers, optic, ridges, signal } from './lines.js';
 import { ricochet } from './ricochet.js';
-import { afterhours, bhangra, colossus, crew, duende, filmi, garba, kathak, oasis, silk, strut, tango, temple, velvet, visage } from './people.js';
+import { aerial, afterhours, bhangra, cabaret, chrome, colossus, crew, duende, filmi, fuego, garba, halo, heels, kathak, masque, oasis, plumes, revue, silk, strut, tango, temple, twins, velvet, visage } from './people.js';
 import { collapse, coral, fluid, swarm } from './sims.js';
 
 /** Every world in the show, in the order the remote lists them. */
 export const SCENES = [
   temple, kathak, garba, bhangra, filmi,
   tango, velvet, oasis, strut, duende, silk, afterhours, crew,
+  chrome, twins, halo, aerial, plumes, revue, cabaret, heels, fuego, masque,
   colossus, visage, hunt, leviathan, medusa,
   ricochet, collapse, kinetic, cathedral, tunnel,
   swarm, fluid, ferro, coral, storm, singularity, fractal,
@@ -19,6 +20,7 @@ export const SCENES = [
 export const GROUPS = [
   { name: 'Indian', ids: ['temple', 'kathak', 'garba', 'bhangra', 'filmi'] },
   { name: 'Slow burn', ids: ['tango', 'velvet', 'oasis', 'strut', 'duende', 'silk', 'afterhours'] },
+  { name: 'Late show', ids: ['chrome', 'twins', 'halo', 'aerial', 'plumes', 'revue', 'cabaret', 'heels', 'fuego', 'masque'] },
   { name: 'Figures', ids: ['crew', 'colossus', 'visage', 'hunt', 'leviathan', 'medusa'] },
   { name: 'Architecture', ids: ['ricochet', 'collapse', 'kinetic', 'cathedral', 'tunnel'] },
   { name: 'Matter', ids: ['swarm', 'fluid', 'ferro', 'coral', 'storm', 'singularity', 'fractal'] },
@@ -28,7 +30,7 @@ export const byId = Object.fromEntries(SCENES.map((s) => [s.id, s]));
 
 /** Genes worth putting under a finger, by scene. The rest stay with the director. */
 export const KNOBS = {
-  ...Object.fromEntries(['temple', 'kathak', 'garba', 'bhangra', 'filmi', 'tango', 'velvet', 'oasis', 'strut', 'duende', 'silk', 'afterhours', 'crew'].map((k) => [k, [[9, 'Lamp angle'], [6, 'Together or in canon']]])),
+  ...Object.fromEntries(['temple', 'kathak', 'garba', 'bhangra', 'filmi', 'tango', 'velvet', 'oasis', 'strut', 'duende', 'silk', 'afterhours', 'crew', 'heels', 'fuego', 'masque'].map((k) => [k, [[9, 'Lamp angle'], [6, 'Together or in canon']]])),
   colossus: [[9, 'Lamp angle']],
   visage: [[3, 'Turn'], [9, 'Lamp angle']],
   hunt: [[2, 'Animal'], [0, 'Material'], [1, 'Backdrop'], [3, 'Pack size']],

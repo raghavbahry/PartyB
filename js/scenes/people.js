@@ -5,7 +5,7 @@ import { gather, image, pack } from '../people/load.js';
 import { Troupe } from '../people/cast.js';
 import { Company } from '../people/draw.js';
 import { LIGHT } from '../people/glsl.js';
-import { SETS } from '../people/stage.js';
+import { SETS, SETS_LATE } from '../people/stage.js';
 import { STYLES } from '../people/styles.js';
 import { lookAt, ortho } from '../people/view.js';
 
@@ -16,7 +16,7 @@ const needs = (style) => { const men = { tango: ['leo'], bhangra: ['arjun', 'leo
 /** Start the downloads; safe to call as often as you like. */
 export const fetchPeople = (style) => { const n = needs(style); n.packs.forEach(pack); n.images.forEach(image); return !!gather(n.packs, n.images); };
 
-const WARM = { 1: [1, 0.84, 0.66], 3: [1, 0.88, 0.76], 4: [1, 0.76, 0.52], 6: [1, 0.88, 0.76], 7: [1, 0.86, 0.72], 8: [1, 0.82, 0.62], 10: [1, 0.8, 0.6], 2: [0.8, 0.88, 1], 11: [0.8, 0.9, 1] };
+const WARM = { 1: [1, 0.84, 0.66], 3: [1, 0.88, 0.76], 4: [1, 0.76, 0.52], 6: [1, 0.88, 0.76], 7: [1, 0.86, 0.72], 8: [1, 0.82, 0.62], 10: [1, 0.8, 0.6], 15: [1, 0.9, 0.84], 16: [0.86, 0.92, 1], 17: [1, 0.86, 0.7], 19: [1, 0.74, 0.5], 20: [1, 0.84, 0.64], 22: [1, 0.84, 0.66], 23: [1, 0.9, 0.78], 2: [0.8, 0.88, 1], 11: [0.8, 0.9, 1] };
 
 /** Where to stand so that no dark part of the wall hides the dancers: the spot that keeps most of them in the light. */
 function clearSpot(room, wide, homes, floor) {
@@ -30,7 +30,7 @@ function make(id, name, about, roles, traits, extra = {}) {
   const S = STYLES[id], build = (ctx, got, size = S.giant ? giant(S, ctx.room) : undefined) => Object.assign(new Troupe(id, got, ctx.seed, ctx.g, size), { size });
   const curtain = (ctx, got, size) => { const w = ctx.store.ready, t = w && w.size === size ? w : build(ctx, got, size); ctx.store.ready = ctx.store.work = null; t.enter(); return t; };
   return {
-    id, name, about, roles, traits, shader: 'people', grounded: true, solid: true, mesh: true, steady: 0.3, marks: 0, glow: 0.42, colour: 0.5, ...extra,
+    id, name, about, roles, traits, shader: S.set > 14 ? 'late' : 'people', grounded: true, solid: true, mesh: true, steady: 0.3, marks: 0, glow: 0.42, colour: 0.5, ...extra,
     company: () => needs(id), loaded: () => fetchPeople(id),
     /** Backstage: a slice of the work per frame, so nothing stutters when they walk on. */
     prime(ctx) {
@@ -55,11 +55,11 @@ function make(id, name, about, roles, traits, extra = {}) {
       const L = { uKeyP: key, uKeyC: w.map((c, i) => c * hot * dim * (0.85 + 0.15 * p[12 + i])), uAim: aim, uRimA: pal(0, 0.75 + 0.75 * sig.pulse), uRimB: pal(1, 0.75 + 0.75 * sig.pulse), uFillC: [0, 1, 2].map((i) => 0.07 + 0.05 * p[9 + i]), uLamp: [3, 1, S.haze ?? 1, f], uLVP: ortho(lookAt(key, aim), 1.95, 1, 7), uSet: S.set, uReal: room.floor ? 1 : 0, uClipY: S.bust && room.floor ? f : -99, uFl: f, uScroll: store.scroll, uShadow: store.co.shadow, uOk: 1 };
       const A = { rose: [0, 0.16, 0.021, 4], gold: [1, 0.12, 0.011, 4], marigold: [2, 0.2, 0.017, 4.4], confetti: [3, 0.24, 0.015, 4.6], ember: [4, 0.22, 0.0055, 3.6] }[S.petals]; // the air fills up after a drop and thins out in a break
       store.much = damp(store.much ?? 0.2, sig.dropAge < 9 ? 1 : 0.1 + 0.4 * sig.energy, sig.dropAge < 1 ? 6 : 0.5, sig.dt); L.air = A ? { kind: A[0], speed: A[1], size: A[2] * 1.1, spread: A[3], clock: sig.flow * 0.6 + sig.time * 0.5, floor: f, much: store.much, at: [x, 0, z] } : null;
-      store.L = L; store.co.upload(store.troupe.figs, store.troupe.data, store.troupe.rows); store.co.shadows(store.troupe.figs, L.uLVP); return L;
+      store.L = L; store.co.upload(store.troupe.figs, store.troupe.data, store.troupe.rows); store.co.shadows(store.troupe.figs, L.uLVP, sig.time); return L;
     },
     before(ctx, part, view) { const s = ctx.store; return s.ok ? s.co.mirror(s.troupe.figs, { ...ctx.common, ...s.L }, view, part.w, part.h, s.floor) : {}; },
     after(ctx, part, view, whole) { const s = ctx.store; if (s.ok) s.co.picture3(s.troupe.figs, { ...ctx.common, ...s.L }, view, part, whole); },
-    glsl: LIGHT + SETS,
+    glsl: LIGHT + (S.set > 14 ? SETS_LATE : SETS),
   };
 }
 const T = (scale, detail, motion, light, organic) => ({ scale, detail, motion, light, organic });
@@ -79,3 +79,13 @@ export const afterhours = make('afterhours', 'After hours', 'Fringe, sequins and
 export const colossus = make('colossus', 'Colossus', 'One dancer three storeys tall, in chrome, gold, black glass, marble, pearl or light', { build: 0.9, drop: 1, peak: 0.8, break: 0.8, intro: 0.9 }, T(1, 0.8, 0.4, 0.5, 0.7), { glow: 0.6 });
 export const visage = make('visage', 'Visage', 'A face as big as the wall, flesh or metal, looking back at the room', { break: 1, build: 0.8, intro: 1 }, T(1, 0.7, 0.25, 0.4, 0.9), { glow: 0.55 });
 export const crew = make('crew', 'The crew', 'Your own dance floor: a handful of people who know the track', { groove: 1, peak: 1, drop: 0.8 }, T(0.45, 0.9, 0.9, 0.8, 0.6));
+export const chrome = make('chrome', 'Chrome', 'Solo pole: climbs through the build, lets go on the drop', { groove: 0.9, build: 1, drop: 1, break: 0.8, peak: 0.8 }, T(0.55, 0.95, 0.6, 0.6, 0.7));
+export const twins = make('twins', 'Twins', 'Two poles, one routine, mirrored to the finger', { groove: 0.9, build: 0.9, drop: 1, peak: 1 }, T(0.5, 0.95, 0.7, 0.6, 0.7));
+export const halo = make('halo', 'Halo', 'A ring of light that flies, and someone turning in it', { break: 1, build: 0.9, drop: 0.7, intro: 0.8 }, T(0.55, 0.85, 0.4, 0.5, 0.9));
+export const aerial = make('aerial', 'Aerial', 'Splits and falls on two lengths of silk under the big top', { break: 0.9, build: 1, drop: 0.9, groove: 0.6 }, T(0.55, 0.9, 0.5, 0.6, 0.9));
+export const plumes = make('plumes', 'Plumes', 'Burlesque with two ostrich fans and all the time in the world', { groove: 0.9, break: 0.8, drop: 0.7 }, T(0.55, 1, 0.5, 0.6, 0.8));
+export const revue = make('revue', 'Revue', 'A kick line in feathers and crystal, all legs on the beat', { peak: 1, drop: 1, groove: 0.8 }, T(0.45, 1, 0.95, 0.9, 0.6));
+export const cabaret = make('cabaret', 'Cabaret', 'One chair, one top hat, the blinds half down', { groove: 1, break: 0.8, build: 0.5 }, T(0.6, 0.85, 0.45, 0.3, 0.7));
+export const heels = make('heels', 'Heels', 'Hard choreography in boots in front of a wall of pixels', { peak: 1, drop: 1, groove: 1 }, T(0.5, 0.9, 1, 1, 0.4));
+export const fuego = make('fuego', 'Fire', 'Fire on chains, on a beach, at the end of the night', { groove: 0.9, peak: 0.9, drop: 0.9, break: 0.6 }, T(0.5, 0.85, 0.7, 0.6, 1), { glow: 0.6 });
+export const masque = make('masque', 'Masquerade', 'Gowns, gloves and gilded masks by candlelight', { break: 1, intro: 0.9, groove: 0.6, outro: 0.8 }, T(0.5, 1, 0.35, 0.3, 0.8));

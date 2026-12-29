@@ -1,38 +1,14 @@
-// Twelve ways to dance, five of them Indian, seven of them slow and close, and a club crew.
+// Ways to dance: five of them Indian, seven of them slow and close, ten for the late show, and a club crew.
 // A style names its takes, its costume and what the body adds on top of the capture.
 // Everyone here is an adult and everyone is dressed; that is part of the design.
 
 import { TAU, clamp, smoothstep } from '../core/math.js';
+import { C, PI, S, attami, between, cut, drape, held, list, pick } from './kit.js';
+import { LATE } from './late.js';
 import { Q, V } from './rig.js';
-import { cloth, flounce, sash, skirt, slots } from './wardrobe.js';
-
-const C = { crimson: [0.4, 0.008, 0.03], magenta: [0.48, 0.012, 0.15], peacock: [0.0, 0.13, 0.18], emerald: [0.0, 0.17, 0.065], marigold: [0.72, 0.23, 0.01], violet: [0.13, 0.018, 0.27], royal: [0.008, 0.035, 0.32], saffron: [0.75, 0.14, 0.006], ivory: [0.72, 0.62, 0.46], black: [0.012, 0.012, 0.015], gold: [0.85, 0.5, 0.14], rose: [0.5, 0.09, 0.13], wine: [0.13, 0.004, 0.018], teal: [0.0, 0.22, 0.2], lime: [0.33, 0.42, 0.01], silver: [0.6, 0.62, 0.68], midnight: [0.006, 0.012, 0.06], champagne: [0.6, 0.42, 0.28] };
-const pick = (R, a) => a[Math.floor(R() * a.length)];
-const list = (...n) => n.map((take) => (typeof take === 'string' ? { take } : take));
-const S = Math.sin, PI = Math.PI;
-const between = (x, a, b) => { const p = ((x % b) + b) % b; return p >= a; };
-
-/** The garment cut out of the body itself: see `topCut` and `botCut` in glsl.js. */
-const cut = {
-  choli: (hem = 0.6, sleeve = 0.34, front = 0.85, back = 0.88) => ({ top: [hem, front, back, sleeve], topB: [0.125, 2.3, 0.0035, 0], topC: [0, 0, 0, 0] }),
-  tights: (len = 1.0, waist = 0.3, thick = 0.003) => ({ bot: [waist, len, thick, 0] }),
-};
-
-/** Dress lying over one shoulder: a front and a back fall, pleated where they are pinned. */
-function drape(t, { scale, side = 1, long = 1.25, wide = 0.42, sheer = 0.55, slot = 2, waist = false, border = 2 }) {
-  const y = t.y(0.99), a0 = side * 0.95, f = t.around(y, a0 * 0.95), b = t.around(y, side * 2.25), out = [];
-  const at = (q, c, n, w) => { const u = c / (n - 1) - 0.5; return { ...t.pin(q.i), v: V.add(V.add(q.p, V.mul(q.n, 0.014)), [u * w * 0.3, 0.004 + Math.abs(u) * -0.01, u * w * -side]) }; };
-  const hip = waist ? t.around(t.y(0.3), -side * 1.1) : null;
-  out.push(sash({ scale, wide, long: waist ? 0.86 : long, slot, sheer, border, rows: 24, pin: (c, r, n, m) => (r === 0 ? at(f, c, n, 0.07) : waist && r === m - 1 ? { ...t.pin(hip.i), v: V.add(V.add(hip.p, V.mul(hip.n, 0.014)), [0, (c / (n - 1) - 0.5) * 0.12, 0]) } : null) }));
-  out.push(sash({ scale, wide, long, slot, sheer, border, rows: 26, pin: (c, r, n) => (r === 0 ? at(b, c, n, 0.07) : null) })); out.forEach((c) => (c.body = 'all')); return out;
-}
-/** Long fabric held in a hand. */
-const held = (t, s, { scale, long = 1.75, wide = 0.6, sheer = 0.3, slot = 2, air = 0.8 }) => { const w = t.J[t.ix[`wrist.${s}`]], m = t.J[t.ix[`finger3-1.${s}`]], i = t.J[t.ix[`finger2-1.${s}`]], l = t.J[t.ix[`finger5-1.${s}`]], b = t.ix[`wrist.${s}`]; const c = sash({ scale, long, wide, sheer, slot, air, border: 0, rows: 30, cols: 7, weight: 0.3, bunch: 0.2, damp: 0.995, pleats: 3, depth: 0.01, pin: (c, r, n) => (r === 0 ? { v: V.add(V.lerp(m, w, 0.15), V.mul(V.sub(i, l), (c / (n - 1) - 0.5) * 0.6)), b: [b, 0, 0, 0], w: [1, 0, 0, 0] } : null) }); c.body = 'all'; return c; };
+import { cloth, flounce, skirt, slots } from './wardrobe.js';
 
 const classical = [['katakamukha', 'alapadma'], ['alapadma', 'alapadma'], ['pataka', 'pataka'], ['tripataka', 'tripataka'], ['katakamukha', 'katakamukha'], ['hamsasya', 'alapadma'], ['mayura', 'pataka'], ['ardhachandra', 'shikhara'], ['kartari', 'kartari'], ['tripataka', 'katakamukha']];
-/** The classical side-to-side slide of the neck, two bars out of four. */
-const attami = (k) => (sig, f) => { const b = sig.beat - (f.lag || 0); return between(b, 8, 16) ? k * S(PI * b) * (0.5 + 0.5 * sig.energy) : 0.25 * k * S(PI * b * 0.5); };
-
 export const STYLES = {
   // ------------------------------------------------------------------ Indian
   temple: {
@@ -130,6 +106,9 @@ export const STYLES = {
     layers: { hips: (sig, f, e) => { const b = sig.beat - (f.lag || 0); return { y: -0.045 * e * (0.5 + 0.5 * Math.cos(TAU * b)), roll: 0.07 * e * S(PI * b), chest: [0.09 * e * Math.cos(TAU * b), 0, 0] }; }, shrug: (sig, f, s, e) => 0.06 * e * S(TAU * sig.beat) },
     look: () => ({}), cast: (R) => [['zuri', 'deep', 'hair_afro'], ['arjun', 'honey', 'hair_short'], ['lena', 'fair', 'hair_bob'], ['leo', 'olive', 'hair_crop'], ['mira', 'wheat', 'hair_long']].slice(0, 3 + Math.floor(R() * 3)).map(([who, tone, hair], k, a) => ({ who, tone, hair, kit: k, size: 0.92, fit: who === 'arjun' || who === 'leo' ? 'fit_shirt' : undefined, fitC: who === 'leo' ? [0.03, 0.03, 0.036, 8] : [0.03, 0.05, 0.1, -1], shoe: who === 'arjun' || who === 'leo' ? 'shoe' : undefined, shoeTex: 'shoe.webp', shoeC: [0.02, 0.02, 0.02, 0.3], beard: who === 'arjun' ? 0.8 : 0.3, lips: who === 'arjun' || who === 'leo' ? 0.05 : 0.7, kohl: who === 'arjun' || who === 'leo' ? 0.05 : 0.85, home: [(k - (a.length - 1) / 2) * (3 / a.length), k % 2 ? -0.32 : 0.12], lag: 0, wear: wearCrew })),
   },
+
+  // ------------------------------------------------------------------ the late show
+  ...LATE,
 };
 
 // -------------------------------------------------------------------- arms

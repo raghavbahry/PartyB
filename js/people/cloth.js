@@ -108,10 +108,10 @@ export class Strings {
   step(rig, dt, body, wind = [0, 0, 0]) {
     this.clock = Math.min(this.clock + dt, STEP * 5); const n = Math.floor(this.clock / STEP); this.clock -= n * STEP; const s = this.scale, C = body?.c, nc = body?.list.length || 0;
     for (const c of this.list) {
-      const at = (p) => rig.stage(V.add(rig.X[c.bone], Q.rot(rig.W[c.bone], V.sub(p, rig.J[c.bone])))), goal = c.rest.map(at); if (!c.P) { c.P = goal.map((p) => [...p]); c.O = goal.map((p) => [...p]); c.from = goal[0]; }
+      const at = (p) => rig.stage(V.add(rig.X[c.bone], Q.rot(rig.W[c.bone], V.sub(p, rig.J[c.bone])))), goal = c.rest.map(at), hold = 0.08 + 0.92 * Math.min(1, Math.max(0, Q.rot(rig.W[c.bone], [0, 1, 0])[1] * 1.15)); if (!c.P) { c.P = goal.map((p) => [...p]); c.O = goal.map((p) => [...p]); c.from = goal[0]; }
       const g0 = c.from; for (let k = 1; k <= n; k++) {
         const t = k / n, root = V.lerp(g0, goal[0], t); c.P[0] = root;
-        for (let i = 1; i < c.P.length; i++) { const p = c.P[i], o = c.O[i], v = V.mul(V.sub(p, o), c.damp ?? 0.975), l = V.len(v), m = 0.1 * s; if (l > m) for (let q = 0; q < 3; q++) v[q] *= m / l; c.O[i] = [...p]; const h2 = STEP * STEP; for (let q = 0; q < 3; q++) p[q] += v[q] + (q === 1 ? -9.81 * s * h2 * (c.weight ?? 1) : 0) + wind[q] * h2 * s * 4; const sp = (c.spring || 0) * (1 - (i - 1) / c.P.length); for (let q = 0; q < 3; q++) p[q] += (goal[i][q] - p[q]) * sp; }
+        for (let i = 1; i < c.P.length; i++) { const p = c.P[i], o = c.O[i], v = V.mul(V.sub(p, o), c.damp ?? 0.975), l = V.len(v), m = 0.1 * s; if (l > m) for (let q = 0; q < 3; q++) v[q] *= m / l; c.O[i] = [...p]; const h2 = STEP * STEP; for (let q = 0; q < 3; q++) p[q] += v[q] + (q === 1 ? -9.81 * s * h2 * (c.weight ?? 1) : 0) + wind[q] * h2 * s * 4; const sp = (c.spring || 0) * hold * (1 - (i - 1) / c.P.length); for (let q = 0; q < 3; q++) p[q] += (goal[i][q] - p[q]) * sp; }
         for (let it = 0; it < 4; it++) { for (let i = 1; i < c.P.length; i++) { const a = c.P[i - 1], b = c.P[i], d = V.sub(b, a), l = V.len(d) || 1e-6, L = c.len[i - 1] * s, m = (l - L) / l; if (i === 1) for (let q = 0; q < 3; q++) b[q] -= d[q] * m; else for (let q = 0; q < 3; q++) { a[q] += d[q] * m * 0.35; b[q] -= d[q] * m * 0.65; } } if (C && c.pad !== undefined) for (let i = 1; i < c.P.length; i++) Body.push(C, nc, c.P[i], 0, c.pad * s); }
       }
       c.from = goal[0];

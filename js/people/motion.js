@@ -93,7 +93,7 @@ export function soles(rig, s) {
 }
 /** Stand on the floor: the lowest sole goes exactly as high as the dancer's was. */
 export function ground(rig, low, lift = 0) {
-  let m = 1e9; for (const s of 'LR') { const f = soles(rig, s); m = Math.min(m, lift ? 1e9 : f.heel[1], f.ball[1], f.tip[1]); }
+  let m = 1e9; for (const s of 'LR') { const f = soles(rig, s); m = Math.min(m, lift ? rig.X[rig.i(`foot.${s}`)][1] - 0.045 : f.heel[1], f.ball[1], f.tip[1]); }
   const d = low * rig.legs - m; rig.root = V.add(rig.root, [0, d, 0]); for (const x of rig.X) x[1] += d; return d;
 }
 export { lerp };

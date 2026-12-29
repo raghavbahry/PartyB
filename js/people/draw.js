@@ -5,7 +5,8 @@ import { surfaceViewProj } from '../map/geometry.js';
 import { CUT_NONE } from './wardrobe.js';
 import { FABRIC, FS_AIR, FS_CLOTH, FS_DEPTH, FS_GEM, FS_PERSON, FS_RESOLVE, LIGHT, OUT, VS_AIR, VS_CLOTH, VS_GEM, VS_PERSON } from './glsl.js';
 
-export const ROWS = 8, CLOTH_W = 64, CLOTH_H = 512, BONE_W = 336;
+export const ROWS = 8, CLOTH_W = 64, CLOTH_H = 512, BONE_W = 384;
+const STILL = new Float32Array(12);
 const BODY = [['pos', 0, 4], ['nrm', 1, 4], ['cloth', 2, 4], ['cnrm', 3, 4], ['leg', 4, 2], ['smile', 5, 4], ['blink', 6, 4]];
 const PART = [['pos', 0, 4], ['nrm', 1, 4], ['smile', 5, 4], ['blink', 6, 4]];
 
@@ -29,12 +30,30 @@ function solids() {
     coin: make(5, 16, lathe([[0, 0.1], [0.75, 0.1], [0.82, 0.16], [1, 0.12], [1, -0.12], [0, -0.12]])),
     spike: make(6, 10, lathe([[0, 1], [1, 1], [0.8, 0.6], [0.45, 0], [0.3, -0.6], [0.32, -1], [0, -1]])),
     rod: make(6, 8, lathe([[0, 1], [0.9, 1], [1, 0.94], [1, -0.94], [0.9, -1], [0, -1]])),
+    pole: make(2, 30, lathe([[1, 0], [1, 1]])),
+    hoop: make(8, 72, (t, a) => { const c = Math.cos(t * T), s = Math.sin(t * T); return [Math.cos(a * T) * (1 + 0.034 * c), 0.034 * s, Math.sin(a * T) * (1 + 0.034 * c)]; }),
+    bent: make(7, 44, (t, a) => { const c = Math.cos(t * T), s = Math.sin(t * T); return [Math.cos(a * T) * (1 + 0.068 * c), 0.068 * s, Math.sin(a * T) * (1 + 0.068 * c)]; }),
+    hat: make(14, 40, (t, a) => { const [x, y, z] = lathe([[0, 0.86], [0.6, 0.86], [0.655, 0.82], [0.64, 0.6], [0.6, 0.2], [0.605, 0.04], [0.68, 0.0], [0.9, 0.02], [1, 0.05], [1.0, 0.03], [0.9, -0.01], [0.62, -0.03], [0, -0.03]])(t, a), r = Math.hypot(x, z); return [x, y + (r > 0.63 ? 0.16 * Math.pow(Math.abs(Math.cos(a * T)), 3) * (r - 0.63) / 0.37 : 0), z * 1.12]; }),
+    flame: make(9, 12, lathe([[0, -0.4], [0.42, -0.26], [0.6, 0.02], [0.52, 0.36], [0.34, 0.74], [0.16, 1.12], [0, 1.5]])),
+    plume: plume(),
     leaf: make(3, 4, (t, a) => { const w = Math.sin(Math.PI * (0.12 + t * 0.8)); return [(a - 0.5) * 1.5 * w, (0.5 - t) * 2, 0.35 * Math.cos((a - 0.5) * 3) * w - 0.5 * t * t]; }),
     turban: make(44, 64, (t, a) => { // six metres of cotton wound on the diagonal, meeting in a point over the brow
       const w = a * T, f = Math.sin(w), side = Math.abs(Math.cos(w)), dome = Math.sqrt(Math.max(0, 1 - Math.pow(Math.max(0, (t - 0.3) / 0.7), 2.6))), rim = Math.pow(Math.min(1, t / 0.3), 0.5), turn = (t * 7.5 - (f > 0 ? 1 - side : 0) * 1.9 + side * 0.5 + 8) % 1, fold = 0.0085 * Math.pow(turn, 0.7) * (1 - Math.pow(turn, 10)) * (1 - 0.6 * t), r = (0.088 + 0.03 * rim) * dome + fold * (t < 0.97 ? dome : 0);
       return [Math.cos(w) * r * 0.94, -0.03 + t * 0.186 + 0.02 * f * (1 - t) + (f > 0 ? 0.016 * (1 - side) * (1 - t) : 0) - 0.02 * side * (1 - t), Math.sin(w) * r * 1.12]; }),
     petal: make(4, 8, lathe([[0, 1], [0.55, 0.55], [0.75, 0], [0.5, -0.6], [0, -0.9]])),
   };
+}
+
+/** One ostrich feather, a unit tall: a bending shaft with soft barbs down both sides. */
+function plume() {
+  const p = [], n = [], x = [], N = 36, R = (i) => { const v = Math.sin(i * 91.7 + 4.1) * 4375.5; return v - Math.floor(v); }, spine = (t) => [0, t * (1 - 0.1 * t * t), -0.3 * Math.pow(t, 2.3)];
+  for (const s of [-1, 1]) for (let i = 0; i < N; i++) {
+    const t = 0.07 + (0.93 * (i + 0.5 * (s > 0 ? 1 : 0))) / N, L = 0.25 * Math.pow(Math.sin(Math.PI * (0.1 + 0.83 * t)), 0.55) * (0.8 + 0.35 * R(i + s * 40)), c = spine(t), up = 0.34 + 0.75 * t * t + 0.16 * (R(i * 3 + s) - 0.5), z = 0.5 * (R(i * 7 + s * 3) - 0.5), w = 0.021 * (0.8 + 0.5 * R(i * 5 + s)), at = p.length / 3;
+    for (let k = 0; k <= 3; k++) { const u = k / 3, q = [c[0] + s * L * u * (1 - 0.18 * u * u), c[1] + L * (up * u - 0.62 * u * u), c[2] + L * z * u - 0.12 * L * u * u], h = w * (1 - 0.72 * u); p.push(q[0], q[1] - h, q[2], q[0], q[1] + h, q[2]); for (let j = 0; j < 2; j++) { const m = [s * 0.35 * u + 0.2 * (R(i + k) - 0.5), 0.25, 1], l = Math.hypot(...m); n.push(m[0] / l, m[1] / l, m[2] / l); } }
+    for (let k = 0; k < 3; k++) { const a = at + k * 2; x.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
+  }
+  for (let k = 0; k <= 8; k++) { const c = spine(k / 8), w = 0.008 * (1.2 - k / 8); p.push(c[0] - w, c[1], c[2] + 0.004, c[0] + w, c[1], c[2] + 0.004); n.push(0, 0, 1, 0, 0, 1); if (k) { const a = p.length / 3 - 4; x.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); } }
+  return { p: new Float32Array(p), n: new Float32Array(n), x: new Uint16Array(x) };
 }
 
 export class Company {
@@ -139,7 +158,7 @@ export class Company {
     P.use({ uClipY: -99, ...u, uBones: this.bones, uMirror: u.uMirror ?? -99, uSkirt: [0, 0, 0, 0] });
     figs.forEach((f, r) => {
       if (f.unseen) return; const m = this.mesh(f.ch, f.rig), pic = (n) => this.picture(n, f.pics[n]), o = f.outfit;
-      P.set({ uRow: r, uFace: f.face, uBody: f.body, uFaceY: [f.ch.joints[10][1] - 0.02, 0], uStatue: f.statue || [0, 0, 0, 0], uTop: o.top || CUT_NONE.top, uTopB: o.topB || CUT_NONE.topB, uTopC: o.topC || CUT_NONE.topC, uBot: o.bot || CUT_NONE.bot, uBotB: o.botB || CUT_NONE.botB, uFab: o.fab, uTone: f.tone, uMake: f.make, uLip: f.lip, uHairC: f.hairC });
+      P.set({ uRow: r, uFace: f.face, uBody: f.body, uFaceY: [f.ch.joints[10][1] - 0.02, 0], uStatue: f.statue || [0, 0, 0, 0], uTop: o.top || CUT_NONE.top, uTopB: o.topB || CUT_NONE.topB, uTopC: o.topC || CUT_NONE.topC, uBot: o.bot || CUT_NONE.bot, uBotB: o.botB || CUT_NONE.botB, uMore: o.more || CUT_NONE.more, uHose: o.hose || CUT_NONE.hose, uMask: f.mask || [0, 0, 0, 0], uFab: o.fab, uTone: f.tone, uMake: f.make, uLip: f.lip, uHairC: f.hairC });
       P.set({ uKind: 0, uTex: pic(f.skin), uPaint: pic('paint.webp') }); tri((f.fit && m[`${f.fit}.${f.shoe ? 'shod' : 'skin'}`]) || m.body);
       if (f.fit) { const nm = `${f.fit}_n.webp`; P.set({ uKind: 5, uTex: pic(`${f.fit}.webp`), uPaint: f.pics[nm] ? pic(nm) : null, uHairC: f.fitC }); tri(m[f.fit]); P.set({ uHairC: f.hairC }); }
       if (m.eyes && !depth) { P.set({ uKind: 1, uTex: pic('eyes.webp') }); tri(m.eyes); }
@@ -154,7 +173,7 @@ export class Company {
     if (a2c) gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     if (figs.some((f) => f.gems)) {
       G.use({ ...u, uBones: this.bones, uMirror: u.uMirror ?? -99, uKind: 0, uSkirt: [0, 0, 0, 0] });
-      figs.forEach((f, r) => { if (!f.gems || f.unseen) return; G.set({ uRow: r, uFab: f.outfit.fab, uHairC: f.hairC }); for (const s of this.gem(f).sets) { gl.bindVertexArray(s.vao); gl.drawElementsInstanced(gl.TRIANGLES, s.count, gl.UNSIGNED_SHORT, 0, s.n); } });
+      figs.forEach((f, r) => { if (!f.gems || f.unseen) return; G.set({ uRow: r, uFab: f.outfit.fab, uHairC: f.hairC, uDrag: f.drag || STILL }); for (const s of this.gem(f).sets) { gl.bindVertexArray(s.vao); gl.drawElementsInstanced(gl.TRIANGLES, s.count, gl.UNSIGNED_SHORT, 0, s.n); } });
     }
     C.use({ ...u, uBones: this.bones, uGrid: this.cloth, uMirror: u.uMirror ?? -99, uKind: 0 });
     for (const sheer of [false, true]) {
@@ -174,10 +193,10 @@ export class Company {
     this.pAir.use({ ...u, uMirror: u.uMirror ?? -99, uClock: a.clock, uFloorY: a.floor, uMuch: a.much, uAir_: [a.kind, a.speed, a.size, a.spread], uAt: a.at }); gl.bindVertexArray(this.airV); gl.drawElementsInstanced(gl.TRIANGLES, s.count, gl.UNSIGNED_SHORT, 0, u.half ? this.airN >> 1 : this.airN);
   }
 
-  shadows(figs, LVP) {
+  shadows(figs, LVP, time = 0) {
     this.cull(figs, null); const gl = this.g.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadow.fbo); gl.viewport(0, 0, this.shadow.w, this.shadow.h);
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3);
-    this.pass(figs, { uVP: LVP, uPiv: [0, 0, 0], uCamP: [0, 0, 0], uCamI: [1, 0, 0, 0, 1, 0, 0, 0, 1], uFlip: 1 }, true);
+    this.pass(figs, { uVP: LVP, uPiv: [0, 0, 0], uCamP: [0, 0, 0], uCamI: [1, 0, 0, 0, 1, 0, 0, 0, 1], uFlip: 1, uTime: time }, true);
     gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.DEPTH_TEST);
   }
 

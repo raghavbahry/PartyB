@@ -4,9 +4,9 @@ import { TAU, rng } from '../core/math.js';
 import { Cloth } from './cloth.js';
 import { Q, V } from './rig.js';
 
-export const CUT_NONE = { top: [9, 0, 0, 0], topB: [0.1, 2, 0, 0], topC: [0, 0, 0, 0], bot: [-9, 0, 0, 0], botB: [0, 0, 0, 0] };
-export const FAB = { plain: 0, silk: 1, brocade: 2, sequin: 3, velvet: 4, leather: 5, mirror: 6, stripe: 7, sheer: 8 };
-export const GEM = { gold: 0, ruby: 1, pearl: 2, silver: 3, emerald: 4, marigold: 5, jasmine: 6, lacquer: 7, hair: 8, cloth: 9, rose: 10 };
+export const CUT_NONE = { top: [9, 0, 0, 0], topB: [0.1, 2, 0, 0], topC: [0, 0, 0, 0], bot: [-9, 0, 0, 0], botB: [0, 0, 0, 0], more: [0, 9, 0, 0], hose: [0, 0, 0, 0] };
+export const FAB = { plain: 0, silk: 1, brocade: 2, sequin: 3, velvet: 4, leather: 5, mirror: 6, stripe: 7, sheer: 8, corset: 9, crystal: 10 };
+export const GEM = { gold: 0, ruby: 1, pearl: 2, silver: 3, emerald: 4, marigold: 5, jasmine: 6, lacquer: 7, hair: 8, cloth: 9, rose: 10, chrome: 11, plume: 12, plume2: 13, flame: 14, ember: 15, wood: 16 };
 
 /** One slot of fabric: colour, second colour, motif size, roughness, metal, sheen, pattern and border strength. */
 export const cloth = (kind, a, b = a, { size = 14, rough = 0.36, metal = 0, sheen = 0.4, work = 0 } = {}) => [...a, FAB[kind], ...b, size, rough, metal, sheen, work];
@@ -16,9 +16,9 @@ export const slots = (...s) => new Float32Array([...s, NONE, NONE, NONE, NONE].s
 /** Collects small solids, each fixed to one bone. */
 export class Jewels {
   constructor(t) { this.t = t; this.sets = {}; this.ix = t.ix; }
-  add(shape, p, { up = [0, 1, 0], fwd = null, s = 0.01, bone = 'head', kind = 0 }) {
+  add(shape, p, { up = [0, 1, 0], fwd = null, s = 0.01, bone = 'head', kind = 0, trail = 0, age = 0 }) {
     const y = V.unit(up); let z = fwd ? V.sub(fwd, V.mul(y, V.dot(fwd, y))) : V.cross([1, 0, 0], y); if (V.len(z) < 1e-4) z = V.cross([0, 0, 1], y); z = V.unit(z); const x = V.cross(y, z), k = typeof s === 'number' ? [s, s, s] : s;
-    (this.sets[shape] ||= []).push(x[0] * k[0], y[0] * k[1], z[0] * k[2], p[0], x[1] * k[0], y[1] * k[1], z[1] * k[2], p[1], x[2] * k[0], y[2] * k[1], z[2] * k[2], p[2], typeof bone === 'number' ? bone : this.ix[bone], kind, 0, 0); return this;
+    (this.sets[shape] ||= []).push(x[0] * k[0], y[0] * k[1], z[0] * k[2], p[0], x[1] * k[0], y[1] * k[1], z[1] * k[2], p[1], x[2] * k[0], y[2] * k[1], z[2] * k[2], p[2], typeof bone === 'number' ? bone : this.ix[bone], kind, trail, age); return this;
   }
   done() { return Object.fromEntries(Object.entries(this.sets).map(([k, v]) => [k, new Float32Array(v)])); }
 
@@ -28,6 +28,8 @@ export class Jewels {
     for (let i = 0; i < n; i++) { const u = (i / (n - 1)) * 2 - 1, a = u * width, h = Y - drop * (1 - Math.pow(Math.abs(u), 1.7)), q = t.around(h, a), p = V.add(q.p, V.mul(q.n, out + r)); this.add('bead', p, { s: r, bone: h < t.y(0.93) ? 'spine01' : 'neck01', kind: kinds[i % kinds.length] }); if (pend && i % pend.every === 0) this.add(pend.shape || 'petal', V.add(p, [0, -r - pend.s * 0.9, 0.002]), { s: [pend.s * 0.6, pend.s, pend.s * 0.5], bone: h < t.y(0.93) ? 'spine01' : 'neck01', kind: pend.kind ?? 0 }); prev = p; }
     void prev; return this;
   }
+  /** Close round the throat. */
+  choker({ kind = 3, rows = 2, r = 0.0032 }) { const t = this.t; for (let k = 0; k < rows; k++) { const Y = t.y(1.04) + k * r * 2.1, n = 46; for (let i = 0; i < n; i++) { const a = (i / n) * TAU, q = t.around(Y - 0.012 * Math.cos(a), a); this.add('bead', V.add(q.p, V.mul(q.n, r * 0.9)), { s: r, bone: 'neck01', kind }); } } return this; }
   belt({ y = 0.3, rows = 2, r = 0.006, kinds = [0], hang = 0, coin = false }) {
     const t = this.t; for (let k = 0; k < rows; k++) { const Y = t.y(y) - k * r * 2.4, n = 64; for (let i = 0; i < n; i++) { const a = (i / n) * TAU, q = t.around(Y - 0.012 * Math.cos(a), a), p = V.add(q.p, V.mul(q.n, r * 0.9)); this.add('bead', p, { s: r, bone: 'root', kind: kinds[(i + k) % kinds.length] }); if (k === rows - 1 && hang && i % 2 === 0) for (let h = 0; h < hang; h++) this.add(coin ? 'coin' : 'petal', V.add(p, V.add(V.mul(q.n, 0.004 + 0.003 * h), [0, -0.016 - 0.02 * h, 0])), { up: coin ? V.add(q.n, [0, 0.2, 0]) : [0, 1, 0], s: coin ? 0.0115 : [0.005, 0.01, 0.005], bone: 'root', kind: coin ? 0 : 2 }); } }
     const c = t.around(t.y(y), 0); this.add('coin', V.add(c.p, [0, -0.004, 0.012]), { up: [0, 0, 1], s: 0.024, bone: 'root', kind: 0 }); this.add('bead', V.add(c.p, [0, -0.004, 0.016]), { s: 0.009, bone: 'root', kind: 1 }); return this;
@@ -63,6 +65,11 @@ export class Jewels {
   heel({ pitch, kind = 7 }) { for (const s of 'LR') { const f = this.t.J[this.ix[`foot.${s}`]], d = Q.rot(Q.axis([1, 0, 0], -pitch), [0, -1, 0]), top = [f[0], 0.012, f[2] - 0.04], t1 = this.t.J[this.ix[`toe1-1.${s}`]], h = Math.sin(pitch) * (t1[2] - top[2]) + 0.012; this.add('spike', V.add(top, V.mul(d, h * 0.5)), { up: V.mul(d, -1), s: [0.0145, h * 0.5, 0.0145], bone: `foot.${s}`, kind }); } return this; }
   stick({ kind = 0 }) { for (const s of 'LR') { const w = this.t.J[this.ix[`wrist.${s}`]], m = this.t.J[this.ix[`finger3-1.${s}`]], i = this.t.J[this.ix[`finger2-1.${s}`]], l = this.t.J[this.ix[`finger5-1.${s}`]], ac = V.unit(V.sub(i, l)), pd = V.unit(V.cross(V.sub(i, w), V.sub(l, w))), sg = s === 'L' ? -1 : 1, c = V.add(V.lerp(w, m, 0.95), V.mul(pd, sg * 0.028)), up = V.unit(V.add(ac, V.mul(V.unit(V.sub(m, w)), 0.35))); for (let k = 0; k < 7; k++) this.add('rod', V.add(c, V.mul(up, 0.025 + (k - 1.2) * 0.06)), { up, s: [0.0085, 0.03, 0.0085], bone: `wrist.${s}`, kind: k % 2 ? kind : [1, 5, 4][(k >> 1) % 3] }); } return this; }
   turban({ kind = 9 }) { const h = this.t.J[this.ix.head], e = this.t.J[this.ix['eye.L']]; const c = [0, e[1] + 0.066, h[2] + 0.018]; this.add('turban', c, { s: 1.06, kind }); const f = [0, e[1] + 0.115, h[2] + 0.155]; this.add('coin', f, { up: [0, 0.3, 1], s: 0.016, kind: 0 }); this.add('bead', V.add(f, [0, 0.002, 0.005]), { s: 0.008, kind: 1 }); for (let i = 0; i < 9; i++) { const a = (i / 8 - 0.5) * 0.8; this.add('petal', V.add(f, [Math.sin(a) * 0.045, 0.035 + Math.cos(a) * 0.03, -0.012]), { up: [Math.sin(a), Math.cos(a), -0.1], s: [0.007, 0.032, 0.002], kind: 0 }); } return this; }
+  /** Feathers opened like a hand of cards from one point. `axis` is the middle one, `face` the side people see. */
+  feathers({ at, axis, face, n = 11, spread = 1.2, len = 0.42, bone, kind = 12, trail = 0, layer = 0, wide = 1 }) { const a = V.unit(axis), f = V.unit(V.sub(face, V.mul(a, V.dot(face, a)))), side = V.cross(a, f); for (let i = 0; i < n; i++) { const u = n > 1 ? (i / (n - 1)) * 2 - 1 : 0, d = V.add(V.mul(a, Math.cos(u * spread)), V.mul(side, Math.sin(u * spread))), l = len * (1 - 0.13 * u * u) * (i % 2 ? 0.95 : 1); this.add('plume', V.add(V.add(at, V.mul(d, 0.02)), V.mul(f, (i % 2 ? 0.006 : -0.006) - layer * 0.02)), { up: d, fwd: f, s: [l * wide, l, l], bone, kind, trail, age: (i * 0.37 + layer * 0.2) % 1 }); } return this; }
+  /** A fan of plumes in each fist, opening along the thumb. */
+  fans({ len = 0.46 }) { ['L', 'R'].forEach((s, k) => { const at = (n) => this.t.J[this.ix[`${n}.${s}`]], w = at('wrist'), m = at('finger3-1'), i = at('finger2-1'), l = at('finger5-1'), th = V.unit(V.sub(i, l)), pd = V.unit(V.cross(V.sub(i, w), V.sub(l, w))), sg = s === 'L' ? -1 : 1, c = V.add(V.lerp(w, m, 0.95), V.mul(pd, sg * 0.028)), face = V.mul(pd, sg); this.feathers({ at: c, axis: th, face, n: 13, spread: 1.35, len, bone: `wrist.${s}`, trail: k + 1 }); this.feathers({ at: c, axis: th, face, n: 12, spread: 1.22, len: len * 0.86, bone: `wrist.${s}`, trail: k + 1, layer: 1, kind: 13 }); for (let j = 0; j < 9; j++) { const u = (j / 8) * 2 - 1, d = V.add(V.mul(th, Math.cos(u * 1.3)), V.mul(V.cross(th, face), Math.sin(u * 1.3))); this.add('rod', V.add(c, V.mul(d, 0.05)), { up: d, s: [0.004, 0.05, 0.002], bone: `wrist.${s}`, kind: 0 }); } }); return this; }
+  tophat({ tilt = 0.28 }) { const h = this.t.J[this.ix.head], e = this.t.J[this.ix['eye.L']], c = [0.02, e[1] + 0.074, h[2] + 0.024], up = [Math.sin(tilt) * 0.8, Math.cos(tilt), 0.12]; this.add('hat', c, { up, fwd: [0, 0, 1], s: 0.138, kind: 7 }); this.add('ring', V.add(c, V.mul(V.unit(up), 0.013)), { up, fwd: [0, 0, 1], s: [0.0855, 0.13, 0.0955], kind: 1 }); return this; }
   rose({ at, n = 3 }) { const R = rng(5); for (let k = 0; k < n; k++) { const c = V.add(at, [k * 0.018 - 0.01, -k * 0.026, -k * 0.012]); for (let i = 0; i < 16; i++) { const a = i * 2.4, r = 0.004 + 0.0013 * i; this.add('petal', V.add(c, [Math.cos(a) * r * 0.5, Math.sin(a) * r * 0.9, r * 0.2]), { up: [Math.cos(a) * 0.6, Math.sin(a), 0.5 + R() * 0.3], s: [0.012, 0.013 + 0.0004 * i, 0.004], kind: 10 }); } } return this; }
 }
 
@@ -95,7 +102,7 @@ export function sash({ cols = 7, rows = 26, wide = 0.4, long = 1.6, pin, slot = 
 
 /** Hands. Thumb first; 0 is straight, 1 a fist; negatives bend back. */
 export const HANDS = {
-  soft: { curl: [0.25, 0.16, 0.24, 0.32, 0.38], spread: 0.12 }, ballet: { curl: [0.5, 0.05, 0.36, 0.34, 0.08], spread: 0.15 }, splay: { curl: [0, 0.02, 0, 0.02, 0.05], spread: 0.3 }, fist: { curl: [0.8, 1, 1, 1, 1], spread: 0 }, grip: { curl: [0.7, 0.8, 0.85, 0.85, 0.85], spread: 0 }, hold: { curl: [0.3, 0.42, 0.45, 0.48, 0.5], spread: 0.05 },
+  soft: { curl: [0.25, 0.16, 0.24, 0.32, 0.38], spread: 0.12 }, ballet: { curl: [0.5, 0.05, 0.36, 0.34, 0.08], spread: 0.15 }, splay: { curl: [0, 0.02, 0, 0.02, 0.05], spread: 0.3 }, fist: { curl: [0.8, 1, 1, 1, 1], spread: 0 }, grip: { curl: [0.7, 0.8, 0.85, 0.85, 0.85], spread: 0 }, bar: { curl: [[0.5, 0.55, 0.5], [0.95, 1.15, 0.6], [1.0, 1.15, 0.6], [1.0, 1.2, 0.6], [1.0, 1.2, 0.6]], spread: 0, across: 0.75 }, hold: { curl: [0.3, 0.42, 0.45, 0.48, 0.5], spread: 0.05 },
   pataka: { curl: [0.75, 0, 0, 0, 0.02], spread: 0, across: 0.35 }, tripataka: { curl: [0.75, 0, 0, [1.2, 1.2, 0.3], 0], spread: 0.02, across: 0.35 }, ardhachandra: { curl: [-0.35, 0, 0, 0, 0], spread: 0, across: -0.5 }, kartari: { curl: [0.95, 0, 0.0, 1, 1], spread: 0.22, across: 0.5 },
   mayura: { curl: [0.75, 0, 0.02, [0.95, 0.9, 0.35], -0.05], spread: 0.18, across: 0.55 }, alapadma: { curl: [-0.2, [0.55, 0.35, 0.1], [0.3, 0.2, 0.05], [0.05, 0.1, 0], [-0.25, 0.05, 0]], spread: 0.55, across: -0.3 }, katakamukha: { curl: [0.72, [0.85, 0.75, 0.3], [0.85, 0.72, 0.3], [0.1, 0.12, 0.05], -0.15], spread: 0.25, across: 0.55 }, hamsasya: { curl: [0.72, [0.8, 0.8, 0.3], 0.05, 0, -0.1], spread: 0.35, across: 0.5 }, shikhara: { curl: [-0.3, 1, 1, 1, 1], spread: 0 }, mushti: { curl: [0.95, 1, 1, 1, 1], spread: 0, across: 0.3 },
 };
