@@ -1,6 +1,6 @@
 # Umbra
 
-Live projection mapping that listens. Point a projector at your walls, tell Umbra where they are, play techno. It finds the beat, feels the build, and tears the room open on the drop.
+Live projection mapping that listens. Point a projector at your walls, tell Umbra where they are, and play anything: Bollywood, techno, a slow song. It finds the beat, works out what kind of music it is, and runs the show by itself.
 
 Every frame is drawn as it plays. There are no video files anywhere in this project.
 
@@ -24,7 +24,7 @@ Then:
 2. Scan the code on the screen with your phone. The phone is now the remote.
 3. On the phone, open **Walls** and tap **Scan the room**, or drag the corners by hand.
 4. Open **Sound**, turn on the test flash, and slide **Delay** until light and kick land together.
-5. Leave it alone. It directs itself. Hit **Drop** when you feel like it.
+5. Leave it alone. It directs itself all night. Hit **Drop** when you feel like it.
 
 ### Which computer should run it
 
@@ -56,6 +56,8 @@ You mark four corners per surface. From those Umbra works out the real room: the
 - Light, shadows, reflections and glow carry on round every corner
 - Changes of scene travel through the room: a dome growing off the floor, a front rolling down the wall and out over the ground, or surface by surface. They last a set number of beats, and get shorter as the energy and speed go up
 
+**Uneven is fine.** 80% on one wall, 10% on the next and a sliver of floor is a normal setup. Umbra works out how much of each surface is really lit, as seen by the crowd. Things use whatever floor there is, however small, and jump back up off it. Dancers stand where a whole body fits, get smaller if they must, and are never folded round a corner.
+
 **Leave parts dark.** Window, door, TV, painting: on the phone, open **Walls**, choose the wall and tap **Black out a part**. Drag it into place and pull its corners. Rectangle or round, up to six per wall. No light lands there. Things bounce off it and hop along its top, ink flows around it, and the dancers move over so it does not hide them.
 
 - 1 to 6 surfaces: rectangles, triangles, hexagons, diamonds, arches, circles, curved walls
@@ -67,15 +69,23 @@ You mark four corners per surface. From those Umbra works out the real room: the
 
 ## What it does with your music
 
+Two small neural networks listen on the device itself. One hears beats and bar lines, with or without drums. The other recognises the kind of music. Nothing is sent anywhere.
+
 | It hears | It does |
 | --- | --- |
-| The kick | Drives a beat clock that knows when the next one lands |
-| Bars and phrases | Changes scenes on musical lines, never at random |
+| The beat, at any tempo, in three or in four | Every move, hop and cut lands on it |
+| What kind of music it is | Bollywood brings the Indian dancers, jazz brings the fans, a slow song brings silk |
+| How tender or fierce it is | Slower changes and softer worlds, or the opposite |
+| Verse and chorus | The chorus opens everything up. The verse settles |
 | The key | Picks colours. Related keys get related colours |
 | A breakdown | Takes light away. Big slow figures, few colours |
 | A build | Drains the colour, pushes the camera in, doubles the motion |
 | The silence before a drop | Goes black |
-| The drop | Changes world, palette and lens on one frame |
+| The drop | Changes world, palette and lens on one frame, then folds the picture on every beat |
+
+**Changes have a reason.** Every world knows what it starts and ends on. A ring of light collapses to a point and opens as a tunnel, silk is drawn across like a curtain, fire burns through the picture, glass shatters and falls. Dancers and worlds take turns.
+
+**If it guesses wrong**, open **Scenes** and tell it what tonight is: Bollywood, club, romance and so on. If it settles between the beats, tap the tempo four times.
 
 With a slow wireless projector it plays early by exactly the delay you set. It even calls the drop ahead of time, from the cut-out and the bar line, so the light still lands on the kick.
 
@@ -85,7 +95,9 @@ With a slow wireless projector it plays early by exactly the delay you set. It e
 
 ![Every scene](docs/scenes.jpg)
 
-45 worlds. Each has its own genes (cast, costume, fabric, material, species, twist and so on), and the director re-deals them all night along with palettes, cameras, trails and light along the walls.
+45 worlds, called reels on the phone. Under **Scenes**, **Choose the mix** lets you tap any of them out of the automatic mix, or take out a whole group. Whatever is out never comes up by itself.
+
+Each has its own genes (cast, costume, fabric, material, species, twist and so on), and the director re-deals them all night along with palettes, cameras, trails and light along the walls.
 
 **Indian:** Temple (Bharatanatyam), Kathak, Garba, Bhangra, Filmi
 
@@ -105,9 +117,9 @@ With a slow wireless projector it plays early by exactly the delay you set. It e
 
 ![Hoop, silks, kick line, twin poles and fire](docs/late.jpg)
 
-Six people with real anatomy, skin, eyes and hair, all adults, always clothed. They move the way real dancers moved: Temple is danced from recordings of a trained Bharatanatyam dancer, and the two in Tango were recorded together. Nobody has recorded a pole, hoop, silk, chair, fan or kick-line routine we could use, so those are written by hand, pose by pose: hands stay locked to what they hold, and a spin speeds up when the body tucks in. Umbra finds the beat inside every recording and bends it to yours, so the foot that hit the studio floor hits it on your kick.
+Six people with real anatomy, skin, eyes and hair, all adults, always clothed. They move the way real dancers moved: Temple is danced from recordings of a trained Bharatanatyam dancer, and the two in Tango were recorded together. Nobody has recorded a pole, hoop, silk, chair, fan or kick-line routine we could use, so those are written by hand, pose by pose: hands stay locked to what they hold, and a spin speeds up when the body tucks in. Umbra finds the beat inside every recording and bends it to yours, so the foot that hit the studio floor hits it on your kick. Joints move one after the other, never all at once, and slow wandering turns are unwound so they dance to the room.
 
-On top of that, live and in code: hand gestures, eyes that find the room, hips, spins that speed up as a build climbs, cloth and braids with weight, jewellery that swings, one real lamp with real shadows, and reflections in the floor. The costumes are cut to each body and their patterns are woven by formula, so no two nights are dressed the same.
+On top of that, live and in code: hand gestures, eyes that find the room, hips, spins that speed up as a build climbs, thousands of strands of hair, skirts and silks with real weight and air under them, jewellery that swings, one real lamp with real shadows, and reflections in the floor. The costumes are cut to each body and their patterns are woven by formula, so no two nights are dressed the same.
 
 ## Keys on the stage computer
 
@@ -125,20 +137,21 @@ Flashing light can trigger seizures in some people. **Guest-safe flashing** is o
 ## For developers
 
 ```
-npm test               unit tests: music, geometry, physics, dancers, camera scan, director, server
+npm test               unit tests: music in 11 styles, geometry, 13 uneven rooms, physics, dancers, camera scan, director, server
 npm run test:browser   the whole product in Chrome (needs playwright and peer)
 npm run build          refresh sw.js after changing any file
 ```
 
 ```
-js/audio/   brain.js (beat, bars, key, build, drop), input.js, demo.js (the track)
-js/map/     geometry.js (corners to 3D room), physics.js (what bounces off it), scan.js (camera calibration)
+js/audio/   nets.js (the two networks), meter.js (beats into tempo and bars), palate.js (what kind of music), brain.js (key, sections, build, drop), input.js, demo.js (the track)
+nets/       the networks' weights, ready to load (about 5 MB)
+js/map/     geometry.js (corners to 3D room), sight.js (what the crowd can really see), physics.js (what bounces off it), scan.js (camera calibration)
 js/render/  engine.js (frame, trails, bloom, warp), gl.js, lib.glsl.js
-js/people/  the dancers: rig, motion, cloth, wardrobe, styles, sets, skin and light
-js/scenes/  the 35 worlds
+js/people/  the dancers: rig, motion, flow, cloth, hair, wardrobe, styles, sets, skin and light
+js/scenes/  the 45 worlds
 people/     bodies, textures and movement, ready to load (about 8 MB)
 tools/people/  how those files were made
-js/show/    director.js, signal.js (sound to light), palette.js, state.js
+js/show/    director.js, sense.js (what goes with what), signal.js (sound to light), palette.js, state.js
 js/core/    link.js (phone to stage), math.js
 ```
 

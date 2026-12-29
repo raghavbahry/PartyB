@@ -4,6 +4,7 @@
 import { KINDS, MAX_SURFACES, SHAPES, defaultSurfaces, MAX_CUTS } from '../map/geometry.js';
 import { SCHEMES } from './palette.js';
 import { byId } from '../scenes/index.js';
+import { TASTES } from './sense.js';
 
 export const VERSION = 1;
 export const defaults = () => ({
@@ -20,6 +21,7 @@ export const defaults = () => ({
   master: 1,
   off: [],             // scenes taken out of rotation
   love: [],            // scenes to favour
+  taste: 'auto',       // what kind of night it is, if the host wants to say
   audio: { source: 'none', device: '', sensitivity: 1, latency: 0 },
   output: { throwRatio: 1.2, lensShift: 0, viewer: 'front', sweet: [0, 0, 1], gamma: 2.2, maxScale: 1 },
   surfaces: defaultSurfaces(),
@@ -65,7 +67,7 @@ export function sanitise(x) {
     intensity: num(x.intensity, 0, 1, d.intensity), speed: num(x.speed, 0.2, 2.5, 1), trails: num(x.trails, 0, 1, d.trails), glow: num(x.glow, 0, 1, d.glow),
     scheme: pick(x.scheme, ['auto', ...SCHEMES.map((s) => s.id)], 'auto'), routing: pick(x.routing, ['world', 'mirror', 'solo'], 'world'),
     outline: num(x.outline, 0, 1, d.outline), safe: x.safe !== false, master: num(x.master, 0, 1, 1),
-    off: ids(x.off), love: ids(x.love),
+    off: ids(x.off), love: ids(x.love), taste: pick(x.taste, TASTES.map((t) => t[0]), 'auto'),
     audio: { source: pick(a.source, ['none', 'mic', 'tab', 'file', 'demo'], 'none'), device: typeof a.device === 'string' ? a.device.slice(0, 200) : '', sensitivity: num(a.sensitivity, 0.4, 2.5, 1), latency: num(a.latency, -100, 1500, 0) },
     output: {
       throwRatio: num(o.throwRatio, 0.15, 8, 1.2), lensShift: num(o.lensShift, -1, 1, 0), viewer: pick(o.viewer, ['front', 'projector'], 'front'),

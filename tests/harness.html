@@ -42,19 +42,25 @@ window.shot = async (job) => { window.job = job; still.pose = job.pose || null; 
 import { Director } from '../js/show/director.js';
 import { defaults } from '../js/show/state.js';
 let run;
-window.begin = ({ seed = 1, bpm = 130, show = {}, fps = 30, q = 1, from = 0, track = {} } = {}) => {
-  const tr = renderDemo({ sampleRate: 44100, bpm, seed: 4, ...track }), brain = new Brain(44100), sig = new Signal();
+/** A real recording instead of the built-in track, heard through the same two networks as at the party. */
+window.record = async (url) => {
+  const { Pulse, Taster, unpack } = await import('../js/audio/nets.js'), get = async (n) => unpack(await (await fetch(`../nets/${n}.bin`)).arrayBuffer());
+  const a = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await (await fetch(url)).arrayBuffer()), samples = new Float32Array(a.length); for (let c = 0; c < a.numberOfChannels; c++) { const d = a.getChannelData(c); for (let i = 0; i < d.length; i++) samples[i] += d[i] / a.numberOfChannels; }
+  window.tape = { samples, plan: { sections: [] }, pulse: new Pulse(await get('beat'), 44100), taster: new Taster(await get('tags'), 44100), due: 0 }; return a.duration;
+};
+window.begin = ({ seed = 1, bpm = 130, show = {}, fps = 30, q = 1, from = 0, track = {}, ears = {} } = {}) => {
+  const tr = window.tape || renderDemo({ sampleRate: 44100, bpm, seed: 4, ...track }), brain = new Brain(44100), sig = new Signal();
   const dir = new Director({ seed, ready: () => true, broken: (id) => eng.broken(id) });
   const rm = eng.room; dir.room = { floor: eng.routing === 'world' && !!rm.floor, angled: rm.joints.some((j) => Math.abs(j.angle - 180) > 8), walls: rm.frames.length };
-  run = { tr, brain, sig, dir, i: 0, t: 0, fps, show: { ...defaults(), ...show, surfaces: eng.roomArgs[0] }, scenes: [], q }; eng.q = q;
+  run = { tr, brain, sig, dir, i: 0, t: 0, fps, show: { ...defaults(), ...show, surfaces: eng.roomArgs[0] }, scenes: [], q, ears }; eng.q = q;
   while (run.t < from) tickRun(false);
   return tr.plan.sections.map((x) => [x.name, x.start]);
 };
 function tickRun(draw) {
   const r = run, ev = []; r.t += 1 / r.fps;
-  while (r.i + HOP <= r.tr.samples.length && (r.i + HOP) / 44100 <= r.t) { r.brain.process(r.tr.samples.subarray(r.i, r.i + HOP), (r.i + HOP) / 44100); r.i += HOP; ev.push(...r.brain.drain()); }
+  while (r.i + HOP <= r.tr.samples.length && (r.i + HOP) / 44100 <= r.t) { const T = r.tr, b = T.samples.subarray(r.i, r.i + HOP); if (T.pulse) { T.pulse.push(b, (at, x, d, l) => r.brain.hear(at / 44100, x, d, l)); T.taster.push(b); if (r.i > T.due + 44100 * 2 && T.taster.ready) { T.due = r.i; r.brain.taste(T.taster.taste()); } } r.brain.process(r.tr.samples.subarray(r.i, r.i + HOP), (r.i + HOP) / 44100); r.i += HOP; ev.push(...r.brain.drain()); }
   r.sig.update(r.brain, r.t, 1 / r.fps, { events: ev, speed: r.show.speed * (0.7 + 0.6 * r.show.intensity) });
-  const look = r.dir.update(r.sig, ev, r.show, 1 / r.fps, { key: r.brain.key, major: r.brain.major }); look.gamma = 2.2; look.crowd = window.crowd;
+  const look = r.dir.update(r.sig, ev, r.show, 1 / r.fps, { key: r.brain.key, major: r.brain.major, style: r.brain.style, feel: r.brain.palate?.feel, sure: r.brain.palate?.sure, vigour: r.brain.palate?.vigour, ...r.ears }); look.gamma = 2.2; look.crowd = window.crowd;
   if (draw) eng.render(r.sig, look); else if (look.layer.scene === 'ricochet') { eng.frame++; eng.drawLayer(look.layer, 'A', r.sig, {}, true); }
   return look;
 }
@@ -66,7 +72,7 @@ window.advance = (n, grab) => {
   for (let k = 0; k < n; k++) { look = tickRun(true); if (grab) { const c2 = window.c2 ||= document.createElement('canvas'); c2.width = canvas.width; c2.height = canvas.height; c2.getContext('2d').drawImage(canvas, 0, 0); out.push(c2.toDataURL('image/jpeg', 0.93)); } }
   const gl = eng.gpu.gl, px = window.px ||= new Uint8Array(canvas.width * canvas.height * 4); eng.gpu.gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
   let s = 0; for (let k = 0; k < px.length; k += 4) s += 0.2126 * px[k] + 0.7152 * px[k + 1] + 0.0722 * px[k + 2];
-  return { t: run.t, err: gl.getError(), mean: s / (px.length / 4), scene: look.layer.scene, state: run.sig.state, master: look.master, stores: eng.stores.size, frames: out };
+  return { t: run.t, style: run.brain.style, note: run.dir.note, err: gl.getError(), mean: s / (px.length / 4), scene: look.layer.scene, state: run.sig.state, master: look.master, stores: eng.stores.size, frames: out };
 };
 window.route = (routing) => eng.setRoom(eng.roomArgs[0], { ...eng.roomArgs[1], routing });
 window.eng = () => eng;

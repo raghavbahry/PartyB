@@ -75,7 +75,7 @@ export class Company {
     this.meshes = new Map(); this.pics = new Map(); this.grids = new Map(); this.gems = new Map();
     this.bones = gpu.texture(BONE_W, ROWS * 2, { format: 'rgba32f', filter: 'nearest' }); this.boneData = new Float32Array(BONE_W * ROWS * 2 * 4); this.mane = gpu.texture(NODES, MANE_H, { format: 'rgba32f', filter: 'nearest' }); this.manes = new Map();
     this.cloth = gpu.texture(CLOTH_W, CLOTH_H, { format: 'rgba32f', filter: 'nearest' });
-    this.shadow = gpu.depthMap(1536);
+    this.shadow = gpu.depthMap(1536); this.flat = gpu.depthMap(768); // the second is a plain cut-out of the cast, for the footlights
     this.solid = {};
     for (const [k, s] of Object.entries(solids())) this.solid[k] = { p: this.buffer(s.p), n: this.buffer(s.n), x: this.buffer(s.x, gl.ELEMENT_ARRAY_BUFFER), count: s.x.length };
   }
@@ -206,8 +206,8 @@ export class Company {
     this.pAir.use({ ...u, uMirror: u.uMirror ?? -99, uClock: a.clock, uFloorY: a.floor, uMuch: a.much, uAir_: [a.kind, a.speed, a.size, a.spread], uAt: a.at }); gl.bindVertexArray(this.airV); gl.drawElementsInstanced(gl.TRIANGLES, s.count, gl.UNSIGNED_SHORT, 0, u.half ? this.airN >> 1 : this.airN);
   }
 
-  shadows(figs, LVP, time = 0) {
-    this.cull(figs, null); const gl = this.g.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadow.fbo); gl.viewport(0, 0, this.shadow.w, this.shadow.h);
+  shadows(figs, LVP, time = 0, map = this.shadow) {
+    this.cull(figs, null); const gl = this.g.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, map.fbo); gl.viewport(0, 0, map.w, map.h);
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3);
     this.pass(figs, { uVP: LVP, uPiv: [0, 0, 0], uCamP: [0, 0, 0], uCamI: [1, 0, 0, 0, 1, 0, 0, 0, 1], uFlip: 1, uTime: time }, true);
     gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.DEPTH_TEST);

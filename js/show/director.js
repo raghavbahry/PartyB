@@ -16,7 +16,7 @@
 import { clamp, damp, fract, lerp, m3, rng, smoothstep } from '../core/math.js';
 import { SCENES, byId } from '../scenes/index.js';
 import { SCHEMES, easePalette, makePalette } from './palette.js';
-import { SENSE, isPeople, shared, suits, way } from './sense.js';
+import { SENSE, isPeople, lean, shared, suits, way } from './sense.js';
 
 const TRAITS = ['scale', 'detail', 'motion', 'light', 'organic'];
 const ROLE = { silence: 'intro', intro: 'intro', groove: 'groove', break: 'break', build: 'build', drop: 'drop', peak: 'peak' };
@@ -71,10 +71,10 @@ export class Director {
       let w = s.roles[role] ?? 0.08;
       if (show.off.includes(s.id) || this.broken(s.id)) w = 0;
       if (s.id === avoid || this.recent.slice(-3).includes(s.id)) w *= 0.02;
-      const away = this.clock - (this.last[s.id] ?? -1e9);
-      w *= (0.12 + 0.88 * (1 - Math.exp(-away / (s.rare ? 420 : 170)))) * (1 + Math.min(7, (this.clock - (this.last[s.id] ?? 0)) / 900)); // and nothing is forgotten
+      const away = this.clock - (this.last[s.id] ?? -1e9), fit = suits(s.id, this.ears);
+      w *= (0.12 + 0.88 * (1 - Math.exp((-away * clamp(fit, 1, 2.6)) / (s.rare ? 420 : 170)))) * (1 + Math.min(7, (this.clock - (this.last[s.id] ?? 0)) / 900)); // and nothing is forgotten
       if (cur) w *= 0.45 + 0.75 * TRAITS.reduce((d, t) => d + Math.abs(cur[t] - s.traits[t]), 0);
-      w *= suits(s.id, this.ears); if (shared(avoid, s.id)) w *= 2.3; // the music, and the thread from the last one
+      w *= fit; if (shared(avoid, s.id)) w *= 2.3; // the music, and the thread from the last one
       const body = isPeople(s.id); w *= body ? [1.25, 0.8, 0.42, 0.2][Math.min(3, Math.max(0, this.run))] : [1.25, 1, 0.6, 0.35][Math.min(3, Math.max(0, -this.run))]; // bodies and worlds take turns
       if (show.love.includes(s.id)) w *= 1.9;
       if (this.room.floor || this.room.angled) w *= s.spatial ? 1.9 : s.grounded && this.room.floor ? 1.35 : 1; // use the room you were given
@@ -143,8 +143,8 @@ export class Director {
 
   // ---- hands on --------------------------------------------------------------------
   command(name, v) {
-    if (name === 'next') this.request = { scene: null, when: 'bar' };
-    else if (name === 'scene' && byId[v?.id]) this.request = { scene: v.id, when: v.now ? 'now' : 'beat' };
+    if (name === 'next') this.request = { scene: null, when: 'bar', asked: true };
+    else if (name === 'scene' && byId[v?.id]) this.request = { scene: v.id, when: v.now ? 'now' : 'beat', asked: true };
     else if (name === 'drop') this.manualDrop = 1;
     else if (name === 'mutate') this.reroll = true;
     else if (name === 'flash') this.flash = 1;
@@ -155,7 +155,7 @@ export class Director {
 
   update(sig, events, show, dt, key = { key: 9, major: false }, latency = 0) {
     this.clock += dt; this.beatNow = sig.beat;
-    this.ears = { style: key.style ?? null, sure: key.sure ?? 0, feel: key.feel || null, vigour: key.vigour ?? 0.5, energy: sig.energy };
+    this.ears = lean({ style: key.style ?? null, sure: key.sure ?? 0, feel: key.feel || null, vigour: key.vigour ?? 0.5, energy: sig.energy }, show.taste);
     const I = show.intensity, bpm = sig.bpm || 126, st = sig.state;
     const role = ROLE[st] || 'groove';
     const beat = Math.floor(sig.beat), newBeat = beat !== this.lastBeat;
@@ -186,12 +186,16 @@ export class Director {
     for (const e of events) {
       if (e.type === 'gap' && this.clock - (this.calledAt ?? -99) > 2) { this.dark = 1; this.darkUntil = this.clock + (60 / bpm) * 3; this.note = 'Blackout: holding its breath'; }
       if (e.type === 'fakeout') { this.dark = 0; }
+      if (e.type === 'song' && !drop) { // the next song deserves its own world, and its own colours
+        this.note = 'A new song: a new world'; if (show.auto && stay > 8 && !this.request) { this.next = null; this.request = { scene: null, when: 'bar', big: sig.energy > 0.6, beats: 4 }; } if (show.scheme === 'auto') this.repaint = true;
+      }
       if (e.type === 'section' && !drop) { // the song turned a corner: turn with it
         const long = stay > 12; if (e.up) { this.flash = Math.max(this.flash, 0.3 * I); this.shot = this.newShot(0.7 * I); if (show.auto && long && !this.request) this.request = { scene: null, when: 'beat', big: e.strength > 0.75 }; else if (show.scheme === 'auto') this.repaint = true; this.note = 'It lifts: moving on'; }
         else { this.shot = this.newShot(0.4); if (show.auto && long && !this.request) this.request = { scene: null, when: 'bar', beats: 4 }; this.note = 'It settles: something quieter'; }
       }
       if (e.type === 'state' && e.state === 'break') {
-        if (show.auto) { const l = this.next?.role === 'break' ? this.next.layer : this.makeLayer(this.choose('break', show)); this.pendingBreak = l; }
+        if (this.request && !this.request.asked) this.request = null; // one answer to one moment, not two
+        if (show.auto && this.mixT >= 1 && stay > 4) { const l = this.next?.role === 'break' ? this.next.layer : this.makeLayer(this.choose('break', show)); this.pendingBreak = l; }
         this.recolour(show, sig, key, false);
         this.shot = this.newShot(0.55);
         this.note = 'Breakdown: taking light away';
@@ -207,7 +211,8 @@ export class Director {
     }
     if (this.pendingBreak && newBeat && this.cut(this.pendingBreak, { beats: this.span('break', sig.energy, show.speed), wipe: this.cross(this.pendingBreak.scene, 'break') })) this.pendingBreak = null;
 
-    // ---- requests from the remote ----
+    // ---- requests, from the remote or from the music ----
+    if (this.request && !this.request.asked && stay < 7 && this.changedAt > 0) this.request = null; // it has only just changed
     if (this.request) {
       const q = this.request;
       if (!q.layer) q.layer = this.makeLayer(q.scene || (this.next && this.next.role === role ? this.next.layer.scene : this.choose(role, show)));
@@ -221,7 +226,7 @@ export class Director {
     // ---- the running order ----
     if (show.auto && !this.request && newBar) {
       const line = Math.floor(sig.phraseBeat / (sig.barLen || 4) + 0.25); // bar within the phrase
-      let limit = STAY[st] ?? 64; if (limit === 64) limit = clamp(Math.round((34 * bpm) / 60 / 16) * 16, 32, 64); // a slow song has fewer beats in the same half minute
+      let limit = STAY[st] ?? 64; if (limit === 64) limit = clamp(Math.floor((lerp(38, 15, clamp(0.6 * sig.energy + 0.4 * this.ears.vigour)) * bpm) / 60 / 16) * 16, 16, 64); // a slow song has fewer beats in the same half minute, and a wild one less patience
       limit *= lerp(1.6, 0.85, I); if (suits(this.layer.scene, this.ears) < 0.3) limit *= 0.5; // the music has changed its mind: do not sit in the wrong world
       if (stay > limit - 8 && (!this.next || this.next.role !== role) && STAY[st] < 999) this.plan(role, show);
       if (stay >= limit - 2 && (line % 4 === 0 || stay > limit + 32) && STAY[st] < 999) {

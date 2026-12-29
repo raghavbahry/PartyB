@@ -18,6 +18,9 @@ export const fetchPeople = (style) => { const n = needs(style); n.packs.forEach(
 
 const WARM = { 1: [1, 0.84, 0.66], 3: [1, 0.88, 0.76], 4: [1, 0.76, 0.52], 6: [1, 0.88, 0.76], 7: [1, 0.86, 0.72], 8: [1, 0.82, 0.62], 10: [1, 0.8, 0.6], 15: [1, 0.9, 0.84], 16: [0.86, 0.92, 1], 17: [1, 0.86, 0.7], 19: [1, 0.74, 0.5], 20: [1, 0.84, 0.64], 22: [1, 0.84, 0.66], 23: [1, 0.9, 0.78], 2: [0.8, 0.88, 1], 11: [0.8, 0.9, 1] };
 
+/** Which sets have a back wall that can catch a shadow, and how well. Open skies cannot. */
+const WALL = { 0: 0.4, 1: 0.35, 2: 0.55, 3: 0.15, 5: 0.2, 6: 1, 7: 1, 10: 0.9, 12: 1, 13: 0.4, 15: 0.85, 17: 0.8, 18: 0.35, 20: 0.7, 21: 0.25, 22: 1, 23: 0.8 };
+
 /**
  * The stage this room really has: how big they can be and still fit in the light, where
  * the lit ground is, and how far left and right a group may spread.
@@ -31,6 +34,15 @@ function stageFor(room, S, wide) {
 }
 
 const giant = (S, room) => (room.floor ? Math.min(S.scale, ((room.bounds?.hi[1] ?? 1) - room.floor.y - 0.12) / 1.86) : S.scale);
+
+/** Three lamps on the floor. They answer each other beat by beat, so the giants on the wall change sides; the third only joins for a drop. */
+function footlights(sig, p, x, z, f, S) {
+  const gain = S.bust || S.giant ? 0 : (WALL[S.set] || 0), y = f + 1.5, at = [x, y, z], b = sig.step?.beat ?? sig.beat, bpm = sig.step?.bpm ?? sig.bpm ?? 120, slow = bpm > 165 ? 0.5 : 1, u = b * slow, n = Math.floor(u), hit = Math.exp(-(u - n) * 2.6), odd = ((n % 2) + 2) % 2, e = sig.energy, calm = sig.state === 'break' || sig.state === 'intro', rise = sig.dropAge < 8 ? Math.exp(-sig.dropAge * 0.35) * (sig.dropAmt || 0) : 0;
+  const lamp = (i, k) => [p[i * 3] * k, p[i * 3 + 1] * k, p[i * 3 + 2] * k], even = (c) => { const m = Math.max(...c, 1e-3); return c.map((v) => (v / m) * Math.min(m, 1)); }, sway = Math.sin((b * Math.PI) / 8), base = calm ? 0.36 : 0.14 + 0.1 * e, beat = calm ? 0.16 : 0.66 * e;
+  // shadows only have colour if the lamps do not match: when the palette is all one colour, the second lamp goes to the other side of the wheel
+  const A = even(lamp(0, 1)), B0 = even(lamp(1, 1)), len = (c) => Math.hypot(...c) || 1, same = (A[0] * B0[0] + A[1] * B0[1] + A[2] * B0[2]) / len(A) / len(B0), k = clamp((same - 0.72) / 0.2), other = [A[2] * 0.8 + 0.06, A[1] * 0.55 + 0.1, A[0] * 0.9 + 0.1], B = B0.map((v, i) => v + (other[i] - v) * k);
+  return { uFlat: null, uGiant: gain, uFVP: ortho(lookAt([x, y, z + 4], at), 1.9, 1, 7), uFoot: [x - 1.05 - 0.35 * sway, f + 0.2, z + 2.1, x + 1.05 - 0.35 * sway, f + 0.2, z + 2.1, x + 0.25 * sway, f + 0.08, z + 1.45], uFootC: [...A.map((c) => c * (base + beat * (odd ? 0.15 : 1) * hit)), ...B.map((c) => c * (base + beat * (odd ? 1 : 0.15) * hit)), ...even(lamp(2, 1)).map((c) => c * 0.8 * rise)] };
+}
 
 function make(id, name, about, roles, traits, extra = {}) {
   const S = STYLES[id], sizeIn = (room, wide) => (S.giant ? giant(S, room) : S.bust ? undefined : (S.scale || 0.95) * stageFor(room, S, wide).k), build = (ctx, got, size = sizeIn(ctx.room, ctx.wide)) => Object.assign(new Troupe(id, got, ctx.seed, ctx.g, size), { size });
@@ -55,13 +67,13 @@ function make(id, name, about, roles, traits, extra = {}) {
       const feet = Object.assign((store.feet ||= Object.create(sig)), { beat: sig.step?.beat ?? sig.beat, bpm: sig.step?.bpm ?? sig.bpm, dt }); t.step(feet, dt, g, floor, { wide, z, x: cx, squeeze: 1, mid: 0.05 }); store.floor = floor; store.z = z; store.x = cx; store.scroll = (store.scroll || 0) + dt * (S.scroll || 0) * (sig.bpm || 120) / 120; store.ok = true;
     },
     prepare(ctx) {
-      const { store, sig, common, room } = ctx; if (!store.ok) return { uOk: 0, uSet: S.set, uFl: -0.93, uAim: [0, 0, 0], uKeyP: [0, 3, 2], uKeyC: [0, 0, 0], uFillC: [0, 0, 0], uRimA: [0, 0, 0], uRimB: [0, 0, 0], uLamp: [1, 1, 0, 0], uShadow: null, uScroll: 0 };
+      const { store, sig, common, room } = ctx; if (!store.ok) return { uOk: 0, uSet: S.set, uFl: -0.93, uAim: [0, 0, 0], uKeyP: [0, 3, 2], uKeyC: [0, 0, 0], uFillC: [0, 0, 0], uRimA: [0, 0, 0], uRimB: [0, 0, 0], uLamp: [1, 1, 0, 0], uShadow: null, uFlat: null, uGiant: 0, uScroll: 0 };
       const p = common.uPal, R = rng(Math.floor(ctx.seed * 1e6) + 3), side = R() < 0.5 ? -1 : 1, x = store.x, z = store.z, f = store.floor, a = ctx.g[9] * 0.8 + 0.25, sway = 0.18 * Math.sin(sig.flow * 0.21), pal = (i, k) => [p[i * 3] * k, p[i * 3 + 1] * k, p[i * 3 + 2] * k];
       const key = [x + side * (0.8 * a + 0.35) + sway, f + 2.55, z + 2.7], aim = [x, f + 0.62, z], w = WARM[S.set] || [1, 0.92, 0.84], hot = 1.85 + 0.6 * sig.pulse * sig.energy + (sig.dropAge < 2 ? 1.2 * Math.exp(-sig.dropAge * 3) : 0), dim = sig.state === 'break' ? 0.72 : 1;
-      const L = { uKeyP: key, uKeyC: w.map((c, i) => c * hot * dim * (0.85 + 0.15 * p[12 + i])), uAim: aim, uRimA: pal(0, 0.75 + 0.75 * sig.pulse), uRimB: pal(1, 0.75 + 0.75 * sig.pulse), uFillC: [0, 1, 2].map((i) => 0.07 + 0.05 * p[9 + i]), uLamp: [3, 1, S.haze ?? 1, f], uLVP: ortho(lookAt(key, aim), 1.95, 1, 7), uSet: S.set, uReal: room.floor ? 1 : 0, uClipY: S.bust && room.floor ? f : -99, uFl: f, uScroll: store.scroll, uShadow: store.co.shadow, uOk: 1 };
+      const L = { uKeyP: key, uKeyC: w.map((c, i) => c * hot * dim * (0.85 + 0.15 * p[12 + i])), uAim: aim, uRimA: pal(0, 0.75 + 0.75 * sig.pulse), uRimB: pal(1, 0.75 + 0.75 * sig.pulse), uFillC: [0, 1, 2].map((i) => 0.07 + 0.05 * p[9 + i]), uLamp: [3, 1, S.haze ?? 1, f], uLVP: ortho(lookAt(key, aim), 1.95, 1, 7), ...footlights(sig, p, x, z, f, S), uSet: S.set, uReal: room.floor ? 1 : 0, uClipY: S.bust && room.floor ? f : -99, uFl: f, uScroll: store.scroll, uShadow: store.co.shadow, uOk: 1 }; L.uFlat = store.co.flat;
       const A = { rose: [0, 0.16, 0.021, 4], gold: [1, 0.12, 0.011, 4], marigold: [2, 0.2, 0.017, 4.4], confetti: [3, 0.24, 0.015, 4.6], ember: [4, 0.22, 0.0055, 3.6] }[S.petals]; // the air fills up after a drop and thins out in a break
       store.much = damp(store.much ?? 0.2, sig.dropAge < 9 ? 1 : 0.1 + 0.4 * sig.energy, sig.dropAge < 1 ? 6 : 0.5, sig.dt); L.air = A ? { kind: A[0], speed: A[1], size: A[2] * 1.1, spread: A[3], clock: sig.flow * 0.6 + sig.time * 0.5, floor: f, much: store.much, at: [x, 0, z] } : null;
-      store.L = L; store.co.upload(store.troupe.figs, store.troupe.data, store.troupe.rows); store.co.shadows(store.troupe.figs, L.uLVP, sig.time); return L;
+      store.L = L; store.co.upload(store.troupe.figs, store.troupe.data, store.troupe.rows); store.co.shadows(store.troupe.figs, L.uLVP, sig.time); if (L.uGiant) store.co.shadows(store.troupe.figs, L.uFVP, sig.time, store.co.flat); return L;
     },
     before(ctx, part, view) { const s = ctx.store; return s.ok ? s.co.mirror(s.troupe.figs, { ...ctx.common, ...s.L }, view, part.w, part.h, s.floor) : {}; },
     after(ctx, part, view, whole) { const s = ctx.store; if (s.ok) s.co.picture3(s.troupe.figs, { ...ctx.common, ...s.L }, view, part, whole); },

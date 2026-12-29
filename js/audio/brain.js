@@ -115,7 +115,7 @@ export class Brain {
     this.chroma = new Float32Array(12); this.key = 9; this.major = false; this.keyConf = 0;
     this.verify = null;
     this.gapArmed = true;
-    this.meter = new Meter(); this.heardAt = -99; this.barLen = 4; this.palate = new Palate();
+    this.meter = new Meter(); this.heardAt = -99; this.barLen = 4; this.palate = new Palate(); this.turned = -99; this.meter.onjump = (now, was) => { const r = now / was; if (![0.5, 2 / 3, 0.75, 4 / 3, 1.5, 2].some((k) => Math.abs(r / k - 1) < 0.04)) this.turned = this.time; }; // counting the same beat in halves or thirds is not a new tempo
     this.log = []; this.lastRise = -999; this.calm = 0; this.tones = []; this.usual = undefined; this.sum = { l: 0, lo: 0, hi: 0, d: 0, n: 0 }; this.level = 0.5; this.drive = 0.5; this.driven = true; this.changedBeat = -99; this.lift = 0;
     this.events = [];
     this.wave = new Float32Array(512);
@@ -127,7 +127,11 @@ export class Brain {
   /** One reading from the beat network, stamped with the moment it is about. */
   hear(t, beat, down, low) { if (this.quiet > 1.5) { beat *= 0.2; down *= 0.2; } this.meter.feed(t, beat, down, low); this.heardAt = this.time; }
   /** What the other network says this sounds like. */
-  taste(tags) { if (this.quiet < 1) this.palate.add(tags, this); }
+  taste(tags) { if (this.quiet > 1) return; this.palate.add(tags, this); if (this.palate.fresh) this.#newSong(); }
+  /** Nothing learnt from the last song holds for this one: whether it is built on a kick, what its verse sounds like, how far through a build it was. */
+  #newSong() {
+    this.songAt = this.time; this.drive = this.kickPresence; this.driven = this.kickPresence > 0.5; this.log = []; this.tones = []; this.usual = undefined; this.calm = 0; this.lastRise = this.beatPos; if (this.state === 'break' || this.state === 'build') this.#set('groove'); this.emit('song');
+  }
   get style() { return this.palate.style; }
   /** True while the networks are at work and have found a pulse. */
   get following() { return this.meter.bpm > 0 && this.time - this.heardAt < 2; }
@@ -222,7 +226,7 @@ export class Brain {
     this.centroid = lerp(this.centroid, c, 1 - Math.exp(-dt / 0.25));
 
     // Silence is relative to how loud this room has been, not an absolute level.
-    if (rms < 0.0006 || total < this.longRef * 0.035) this.quiet = Math.min(12, this.quiet + dt); else this.quiet = Math.max(0, Math.min(4, this.quiet) - dt * 12);
+    if (rms < 0.0006 || total < this.longRef * 0.035) this.quiet = Math.min(12, this.quiet + dt); else { if (this.quiet > 0.8) this.turned = this.time; this.quiet = Math.max(0, Math.min(4, this.quiet) - dt * 12); }
 
     // Lead line: the most prominent narrow peak between 250 Hz and 4 kHz.
     let best = 0, bi = 0, sum = 0;

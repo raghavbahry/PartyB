@@ -184,7 +184,7 @@ function wearStrut(t, J, { base, scale, look, k }) {
 }
 function wearDuende(t, J, { base, scale, look }) {
   const [a, b] = look.silk; J.hoops({ base, r: 0.026 }).rose({ at: V.add(t.lobe('L'), [0.002, 0.055, -0.045]), n: 2 }).heel({ pitch: 0.35 }).bangles({ n: 2, from: 0.86, kinds: [0] });
-  const L = { scale, border: 0, sharp: 0.9 }; return { outfit: { top: [0.2, 0.83, 0.72, 0.36], topB: [0.12, 1.8, 0.004, 0], topC: [0, 0, 0, 0], ...cut.briefs(0.28), botB: [1, t.J[t.ix['foot.L']][2] - 0.055, 0, 0], fab: slots(cloth('velvet', a, b), cloth('silk', a, b, { rough: 0.38 }), cloth('silk', b, a, { rough: 0.4 }), cloth('leather', C.black, C.black, { rough: 0.15 })) },
+  const L = { scale, border: 0, sharp: 0.9 }; return { outfit: { ...cut.corset(0.24, 0.755, 0.7, 0.14), ...cut.briefs(0.28), botB: [1, t.J[t.ix['foot.L']][2] - 0.055, 0, 0], fab: slots(lace(a, b === C.black ? b : a), cloth('silk', a, b, { rough: 0.38 }), cloth('silk', b, a, { rough: 0.4 }), cloth('leather', C.black, C.black, { rough: 0.15 })) },
     cloths: (() => { const m = skirt(t, { ...L, waist: 0.22, drop: 0.86, hem: 4.4, cols: 56, rows: 15, pleats: 20, depth: 0.012, gather: 1.08, curve: 2 }); return [m, flounce(m, 6, { scale, slot: 2, drop: 0.27, hem: 3.6 }), flounce(m, 9, { scale, slot: 1, drop: 0.27, hem: 4.6 }), flounce(m, 12, { scale, slot: 2, drop: 0.26, hem: 5.6 })]; })() };
 }
 function wearSilk(t, J, { scale, look }) {

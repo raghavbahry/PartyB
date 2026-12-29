@@ -13,7 +13,8 @@ const rooms = [[[[0, 0], [1, 0], [1, 1], [0, 1]]], [[[0.04, 0.2], [0.5, 0.3], [0
 const cuts = seed % 2 ? [{ x: 0.35, y: 0.3, w: 0.25, h: 0.35, round: false, solid: true }, { x: 0.72, y: 0.2, w: 0.14, h: 0.2, round: true, solid: true }] : [], room = rooms[seed % 3].map((c, i) => (i === (seed % 3 === 2 ? 1 : 0) ? { corners: c, extra: { cuts } } : c));
 await pg.evaluate(([w, h, r]) => window.room(w, h, r), [W, H, room]);
 await pg.evaluate(async () => { for (const id of window.ids) await window.people(window.eng(), id); }); // everyone is backstage before the doors open
-await pg.evaluate((seed) => window.begin({ seed, fps: 20, q: 0.6 }), seed);
+const NIGHTS = [['indian', 0.3], ['club', 0.1], ['soul', 0.85], ['hiphop', 0.2], ['latin', 0.4], ['rock', 0.1], ['jazz', 0.6]], [style, tender] = NIGHTS[seed % NIGHTS.length]; // a different kind of night for every seed
+await pg.evaluate(([seed, style, tender]) => window.begin({ seed, fps: 20, q: 0.6, ears: { style, sure: 0.8, feel: { tender }, vigour: 1 - tender } }), [seed, style, tender]);
 const seen = new Map(); let dark = 0, worstDark = 0, peak = 0; const T0 = Date.now();
 for (;;) {
   const r = await pg.evaluate(() => window.advance(10));
@@ -23,7 +24,7 @@ for (;;) {
   const live = await pg.evaluate(() => window.live); peak = Math.max(peak, live.tex);
   if (r.t > 40 && r.t < 41) await pg.evaluate(() => window.route('mirror')); if (r.t > 80 && r.t < 81) await pg.evaluate(() => window.route('solo')); if (r.t > 120 && r.t < 121) await pg.evaluate(() => window.route('world'));
   if (r.t > 100 && r.t < 100.6) await pg.evaluate(() => window.pull()); // the graphics chip dies mid-show
-  if (r.t > 155) { console.log(`seed ${seed}: ${seen.size} scenes, textures now ${live.tex} peak ${peak}, framebuffers ${live.fbo}, buffers ${live.buf}, longest dark ${worstDark / 2}s, ${((Date.now() - T0) / 1000).toFixed(0)}s to run`); break; }
+  if (r.t > 155) { console.log(`seed ${seed} (${style}): ${seen.size} scenes, textures now ${live.tex} peak ${peak}, framebuffers ${live.fbo}, buffers ${live.buf}, longest dark ${worstDark / 2}s, ${((Date.now() - T0) / 1000).toFixed(0)}s to run`); break; }
 }
 for (const [k, s] of seen) console.log(`  ${k.padEnd(12)} brightness ${(s.sum / s.n).toFixed(0)} min ${s.lo.toFixed(0)}`);
 await br.close(); await srv.close(); console.log(bad ? `FAILED: ${bad} problems` : 'clean'); process.exit(bad ? 1 : 0);

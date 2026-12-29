@@ -6,6 +6,7 @@ import { applyH, clamp, m3, quadHomography } from './core/math.js';
 import { MAX_CUTS, MAX_SURFACES, SHAPES, levelFromWalls, makeCut, makeSurface, snapCorner } from './map/geometry.js';
 import { SCENES, GROUPS, KNOBS, byId } from './scenes/index.js';
 import { SCHEMES, makePalette, toCss } from './show/palette.js';
+import { KIND, TASTES } from './show/sense.js';
 import { defaults, patch, sanitise } from './show/state.js';
 import { qrSvg } from './ui/qr.js';
 import { roomView } from './ui/room-view.js';
@@ -134,6 +135,7 @@ const mixSets = [['Everything', []], ['Dancers only', worlds], ['No dancers', da
 function renderScenes() {
   const off = show.off, inside = everyone.length - off.length;
   choice($('scene-mode'), [[false, 'Play a reel now'], [true, 'Choose the mix']], picking, (v) => { picking = v; renderScenes(); });
+  $('taste').replaceChildren(...TASTES.map(([id, label]) => h('button', { className: 'chip plain', type: 'button', role: 'radio', 'aria-checked': String(show.taste === id), onclick: () => { buzz(); set('taste', id); renderScenes(); } }, label)));
   $('mix').hidden = !picking; $('shape').hidden = picking;
   $('mix-count').replaceChildren(h('b', {}, String(inside)), ` of ${everyone.length} in the automatic mix`);
   $('mix-sets').replaceChildren(...mixSets.map(([label, out]) => h('button', { className: 'chip plain', type: 'button', 'aria-pressed': String(out.length === off.length && out.every((id) => off.includes(id))), onclick: () => leaveOut(out) }, label)));
@@ -311,7 +313,7 @@ function renderSound() {
   $('device-row').replaceChildren(...(show.audio.source === 'mic' && d.length > 1 ? [h('label', { className: 'field' }, h('span', {}, 'Input'), h('select', { onchange: (e) => link.send({ t: 'source', v: 'mic', device: e.target.value }) }, ...d.map((x) => h('option', { value: x.id, selected: x.id === show.audio.device }, x.label))))] : []));
 }
 function hearing() {
-  $('hear').textContent = !info.sound ? 'Nothing connected yet.' : now.quiet ? 'Connected, but hearing silence. Is the music playing, and is the right input picked?' : now.conf > 0.55 ? `Locked at ${now.bpm} BPM${now.key ? `, ${now.key}` : ''}.` : 'Hearing music, finding the beat.';
+  $('hear').textContent = !info.sound ? 'Nothing connected yet.' : now.quiet ? 'Connected, but hearing silence. Is the music playing, and is the right input picked?' : now.conf > 0.55 ? `Locked at ${now.bpm} BPM${now.key ? `, ${now.key}` : ''}.${KIND[now.style] ? ` Sounds like ${KIND[now.style]}.` : ''}` : 'Hearing music, finding the beat.';
 }
 
 // ---- setup --------------------------------------------------------------------------------------------
@@ -353,7 +355,7 @@ document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click
 let sig0 = '';
 function refresh() {
   synced.forEach((s) => s.sync()); document.querySelector('[data-bind=auto]').checked = show.auto;
-  const sig1 = JSON.stringify([show.scheme, show.love, show.off]); if (sig1 !== sig0) { sig0 = sig1; renderSchemes(); if (tab === 'scenes') renderScenes(); }
+  const sig1 = JSON.stringify([show.scheme, show.love, show.off, show.taste]); if (sig1 !== sig0) { sig0 = sig1; renderSchemes(); if (tab === 'scenes') renderScenes(); }
   if (tab === 'walls') editor.draw(); if (tab === 'setup') setupSliders.forEach((s) => s.sync());
 }
 renderSchemes(); void SCENES;

@@ -12,6 +12,11 @@ Umbra's own code is under the MIT licence in `LICENSE`. These parts come from ot
 
 [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu), free for research and commercial projects. It may be included in products but not resold on its own, even converted. The BVH conversion is by Bruce Hahne. Takes used: subjects 5, 49, 55, 60, 61, 91, 93, 94, 111, 113, 137 and 142.
 
+## Listening
+
+- Beats and bars: weights from [BeatNet](https://github.com/mjhydri/BeatNet) by Mojtaba Heydari, Frank Cwitkowitz and Zhiyao Duan (ISMIR 2021), CC BY 4.0. Converted to 8-bit and run by Umbra's own code; the tempo tracking that follows is Umbra's.
+- Kinds of music: [YAMNet](https://github.com/tensorflow/models/tree/master/research/audioset/yamnet) by Google, Apache 2.0. Converted, with only the labels about music, voices and instruments kept.
+
 ## Libraries and type
 
 - [PeerJS](https://peerjs.com), MIT

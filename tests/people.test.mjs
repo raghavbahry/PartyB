@@ -71,3 +71,11 @@ test('written acts: hands stay on what they hold, nobody teleports, every pose i
       for (const f of T.figs) for (const s of 'LR') { const A = f.actor, h = A.next[s]; if (!h || A.grip[s] < 0.99 || A.cur.k < 1) continue; const q = S.act.prop.point(h, [f.r.X[0][0], A.cur.y, f.r.X[0][2]], A).p; assert.ok(V.len(V.sub(q, f.r.X[f.r.i(`finger3-1.${s}`)])) < 0.15, `${id}: ${A.now.name} lets go`); } } }
   }
 });
+
+test('a written act survives whatever the clock does: a drop on its first frame, time running back, time standing still', () => {
+  for (const id of ['chrome', 'twins', 'halo', 'aerial', 'plumes', 'revue', 'cabaret']) for (const first of [{ dropAge: 0.01, beat: 7.6 }, { dropAge: 99, beat: 0 }, { dropAge: 0.05, beat: 0.9 }]) {
+    const g = Float32Array.from({ length: 16 }, (_, i) => (i * 0.37 + 0.2) % 1), T = new Troupe(id, got, 0.3, g); T.enter(); let beat = first.beat;
+    for (let i = 0; i < 260; i++) { if (i === 60) beat -= 3.4; if (i === 90) beat += 40; if (i === 140) beat = 0; const dt = i === 120 ? 0 : i === 130 ? 0.4 : 1 / 60; T.step({ time: i / 60, flow: i / 60, dt, beat, bpm: i > 200 ? 0 : 124, energy: 0.7, state: i % 100 < 50 ? 'groove' : 'drop', pulse: 0.5, dropAge: i === 0 ? first.dropAge : i % 77 === 0 ? 0.01 : 9, dropAmt: 1, tension: 0, kick: 0, step: { beat, bpm: 124, rate: 1 } }, dt, g, -0.87, { wide: 1.7 }); beat += dt * 2; }
+    for (const f of T.figs) assert.ok(f.r.X.flat().every(Number.isFinite), `${id} is lost`);
+  }
+});

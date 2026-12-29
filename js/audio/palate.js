@@ -33,8 +33,13 @@ export class Palate {
   constructor() { this.x = null; this.n = 0; this.score = {}; this.style = null; this.sure = 0; this.feel = { tender: 0, dark: 0, bright: 0 }; this.voice = 0; this.vigour = 0.5; this.music = 1; this.crowd = 0; }
 
   add(tags, brain) {
-    this.n++; const k = Math.max(0.07, 1 / this.n), X = (this.x ||= {}), z = {};
-    for (const [name, p] of Object.entries(tags)) { const u = USUAL[name], l = Math.log(p + 1e-5) - Math.log(1 - p + 1e-5), v = u ? clamp((l - u[0]) / u[1], -3, 4) : 0; X[name] = name in X ? lerp(X[name], v, k) : v; z[name] = X[name]; }
+    this.n++; this.fresh = false; const X = (this.x ||= {}), F = (this.f ||= {}), z = {}, now = {}; let far = 0, m = 0;
+    for (const [name, p] of Object.entries(tags)) { const u = USUAL[name], l = Math.log(p + 1e-5) - Math.log(1 - p + 1e-5); now[name] = u ? clamp((l - u[0]) / u[1], -3, 4) : 0; F[name] = name in F ? lerp(F[name], now[name], 0.5) : now[name]; if (u && name in X) { far += (F[name] - X[name]) ** 2; m++; } }
+    // A new song sounds unlike the last few seconds and unlike the last minute. The less it
+    // resembles them, the faster the past is let go; a pause or a new tempo settles it.
+    far = Math.sqrt(far / Math.max(1, m)); this.far = far; this.since = (this.since || 0) + 1; const cue = brain && brain.time - (brain.turned ?? -99) < 9;
+    if (this.n > 5 && this.since > 6 && ((cue && far > 0.5) || far > 1.1)) { Object.assign(X, F); this.n = 3; this.since = 0; this.fresh = true; }
+    const k = Math.max(0.09 + 0.3 * clamp((far - 0.55) / 0.5), 1 / this.n); for (const name in now) { X[name] = name in X ? lerp(X[name], now[name], k) : now[name]; z[name] = X[name]; }
     const pull = (w) => { let s = 0, t = 0; for (const [n, g] of Object.entries(w)) { const v = z[n] ?? 0; s += g * (v > 0 ? v : v * 0.5); t += Math.abs(g); } return s / Math.sqrt(t); };
     for (const f in FAMILIES) this.score[f] = pull(FAMILIES[f]);
     // the instruments of the subcontinent leave no doubt; without one of them, do not guess
@@ -43,9 +48,9 @@ export class Palate {
     const S = this.score, bpm = brain?.bpm || 0, four = brain?.driven ? brain.kickPresence : 0; if (four > 0.8 && bpm > 116 && bpm < 150) S.club += 0.7 * (four - 0.8) * 5; if (!brain?.driven) S.club -= 0.8;
     const rank = Object.entries(S).sort((a, b) => b[1] - a[1]), [best, v] = rank[0], lead = v - rank[1][1]; this.sure = clamp(0.25 + 0.5 * lead + 0.15 * v);
     if (!this.style || (best !== this.style && v > (S[this.style] ?? -9) + (this.n < 6 ? 0.05 : 0.35))) { if (this.n >= 3) this.style = best; }
-    for (const m in FEEL) this.feel[m] = lerp(this.feel[m], clamp(0.5 + 0.28 * pull(FEEL[m])), 0.25);
+    for (const m in FEEL) this.feel[m] = lerp(this.feel[m], clamp(0.5 + 0.28 * pull(FEEL[m])), this.since < 3 ? 0.6 : 0.25);
     this.voice = lerp(this.voice, clamp(0.5 + 0.25 * Math.max(z.Singing ?? 0, z.Rapping ?? 0, z.Song ?? 0)), 0.3);
-    this.vigour = lerp(this.vigour, clamp(0.5 + 0.22 * pull({ 'Exciting music': 1, 'Dance music': 1, 'Angry music': 0.4, 'Tender music': -1, 'Sad music': -0.8, 'Ambient music': -0.6 })), 0.25);
+    this.vigour = lerp(this.vigour, clamp(0.5 + 0.22 * pull({ 'Exciting music': 1, 'Dance music': 1, 'Angry music': 0.4, 'Tender music': -1, 'Sad music': -0.8, 'Ambient music': -0.6 })), this.since < 3 ? 0.6 : 0.25);
     this.music = lerp(this.music, tags.Music ?? 1, 0.2);
   }
   /** Is this the kind of night where a drop is a drop? */

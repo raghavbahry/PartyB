@@ -108,7 +108,7 @@ export class Meter {
       this.off += good;
       if (this.off > (this.age > 12 ? 26 : 13) * this.opts.patience * Math.min(1.4, T / 0.5)) {
         const before = this.bpm; this.beatPos = Math.round(this.beatPos - m.phase) + m.phase; this.bpm = m.bpm; this.seen = []; this.off = 0;
-        if (Math.abs(before / m.bpm - 1) > 0.045) { this.age = 0; this.onjump?.(m.bpm); }
+        if (Math.abs(before / m.bpm - 1) > 0.045) { this.age = 0; this.onjump?.(m.bpm, before); }
         this.one = mod(Math.round(this.beatPos - m.barPos), m.metre); this.bar = m.metre;
       }
     }

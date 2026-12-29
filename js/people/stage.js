@@ -133,6 +133,16 @@ vec4 ground_(vec3 p, out vec3 n, out float blur){
 
 const ROOM = `
 vec3 reflect_(vec3 n, float blur, vec3 far){ if (uOk < .5) return far; vec2 u = gl_FragCoord.xy / uRes, o = vec2(n.x, n.z) * .35; vec4 s = vec4(0.); float a = h31(vec3(gl_FragCoord.xy, 1.)) * TAU; for (int i = 0; i < 7; i++) { float r = sqrt((float(i) + .5) / 7.), t = a + float(i) * 2.4; vec2 q = u + o + vec2(cos(t) * .5, sin(t)) * r * .012 * blur; s += textureLod(uRefl, clamp(q, 0., 1.) * uReflUse, 0.); } s /= 7.; float k = 1. - s.a; vec3 c = k > .002 ? s.rgb / k : vec3(0.); c /= max(1. - max(c.r, max(c.g, c.b)), .05); return mix(far, c, k); }
+uniform highp sampler2DShadow uFlat; uniform mat4 uFVP; uniform vec3 uFoot[3], uFootC[3]; uniform float uGiant;
+/**
+ * Coloured lamps low at the front of the stage throw the dancers onto the back wall, three
+ * times life size. Where one lamp is blocked the others still shine, so shadows have colour.
+ */
+vec3 giants(vec3 ro, vec3 rd, vec3 c){
+  if (uGiant < .01 || uOk < .5 || rd.z > -.02) return c; vec3 p = ro + rd * ((-2.4 - ro.z) / rd.z), L = vec3(0.); float up = p.y - uFl; if (up < -.02) return c; float a0 = h31(vec3(gl_FragCoord.xy, 7.)) * TAU, fold = .34 + min(dot(c, vec3(.3, .55, .15)) * 7., 1.5);
+  for (int i = 0; i < 3; i++) { if (dot(uFootC[i], vec3(1.)) < .003) continue; vec3 F = uFoot[i], q = F + (p - F) * (uAim.z - F.z) / (p.z - F.z); vec4 k = uFVP * vec4(q, 1.); vec2 u = k.xy * .5 + .5; float v = 1.; if (all(lessThan(abs(u - .5), vec2(.49)))) { v = 0.; for (int j = 0; j < 6; j++) { float r = sqrt((float(j) + .5) / 6.) * .0065, t = a0 + float(j) * 2.4; v += texture(uFlat, vec3(u + r * vec2(cos(t), sin(t)), .999)); } v /= 6.; }
+    vec2 o = p.xy - vec2(uAim.x * 1.6 - F.x * .7, uFl + 1.15); L += uFootC[i] * v * exp(-dot(o, o) * .19); }
+  return c * (1. - .4 * uGiant) + L * fold * uGiant; }
 float spot(vec3 p){ vec3 d = normalize(p - uKeyP), ax = normalize(uAim - uKeyP); return smoothstep(cos(.5), cos(.24), dot(d, ax)); }
 vec3 scene(){
   vec3 ro = RO, rd = RD, c; float t = 1e3; bool fl = false;
@@ -143,8 +153,8 @@ vec3 scene(){
     float sh = uOk > .5 ? lit(p, vec3(0., 1., 0.)) : 1.; vec3 L = uKeyP - p; float d2 = dot(L, L); L /= sqrt(d2); vec3 K = uKeyC * uLamp.x / (uLamp.x + d2 * .5) * mix(.12, 1., spot(p));
     c = g.rgb * (K * sat(dot(n, L)) * sh * 1.7 + uFillC * uLamp.y * .7 + uRimA * .16 * exp(-pow(p.x + 1.2, 2.)) + uRimB * .16 * exp(-pow(p.x - 1.2, 2.)));
     float fr = .05 + .95 * pow(1. - sat(dot(n, -rd)), 5.); c += reflect_(n, blur, far) * (fr * .85 + .07) * g.a * 1.35; vec3 h = normalize(L - rd); c += K * sh * ggx(n, h, mix(.5, .16, sat(g.a))) * g.a * .1;
-    c += gEm; c = mix(c, back(ro, rd, true), smoothstep(-2.1, -3.2, p.z));
-  } else c = back(ro, rd, true);
+    c += gEm; c = mix(c, giants(ro, rd, back(ro, rd, true)), smoothstep(-2.1, -3.2, p.z));
+  } else c = giants(ro, rd, back(ro, rd, true));
   // the lamp's beam in the haze, with the dancers cut out of it
   if (uOk > .5) { float far = min(fl ? t : 9., 6.), acc = 0., j = h31(vec3(gl_FragCoord.xy, floor(uTime * 60.))); int N = int(5. + 9. * uQ); for (int i = 0; i < N; i++) { float s = (float(i) + j) / float(N) * far; vec3 p = ro + rd * s, L = uKeyP - p; float a = spot(p); if (a < .01) continue; vec4 q = uLVP * vec4(p, 1.); q.xyz = q.xyz / q.w * .5 + .5; float v = all(lessThan(abs(q.xy - .5), vec2(.5))) ? texture(uShadow, vec3(q.xy, q.z - .002)) : 1.; acc += a * v / (.7 + dot(L, L)) * (.55 + .9 * noise(p * 2.4 + vec3(uTime * .11, -uTime * .07, 0.))); } c += uKeyC * acc * far / float(N) * .034 * uLamp.z; }
   c += fogC * .006;
