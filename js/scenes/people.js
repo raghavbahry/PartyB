@@ -32,16 +32,18 @@ function make(id, name, about, roles, traits, extra = {}) {
     step(ctx) {
       const { store, sig, dt, g, room } = ctx, n = needs(id); store.ok = false; const got = gather(n.packs, n.images); if (!got) { fetchPeople(id); return; }
       const co = (ctx.library.company ||= new Company(ctx.gpu, ctx.head)); if (!co.ready()) return; store.co = co;
-      const t = (store.troupe ||= new Troupe(id, got, ctx.seed)), F = room.floor; // on a real floor they step out of the wall and onto it
-      const floor = F ? F.y : -0.87, z = F ? clamp(F.z0 + (F.z1 - F.z0) * 0.36, -0.2, 1.2) : 0.05;
+      const F = room.floor; if (S.giant && store.giantFor !== room) { store.giantFor = room; store.troupe = null; } // on a real floor they step out of the wall and onto it
+      // A giant with no floor to stand on is seen from the hips up. With one, it fills the wall from floor to ceiling.
+      const size = S.giant ? (F ? Math.min(S.scale, ((room.bounds?.hi[1] ?? 1) - F.y - 0.12) / 1.86) : S.scale) : undefined, t = (store.troupe ||= new Troupe(id, got, ctx.seed, ctx.g, size));
+      const floor = F ? F.y : S.giant ? 0.9 - 1.8 * S.scale : -0.87, z = F ? clamp(F.z0 + (F.z1 - F.z0) * 0.36, -0.2, 1.2) : 0.05;
       if (store.spotFor !== room) { store.spotFor = room; store.shift = clearSpot(room, F ? (F.x1 - F.x0) / 2 : ctx.wide, t.figs.map((f) => f.home[0]), floor); } store.dx = store.dx === undefined ? store.shift : damp(store.dx, store.shift, 1.5, dt); const cx = (F ? (F.x0 + F.x1) / 2 : 0) + store.dx;
-      t.step(sig, dt, g, floor, { wide: F ? (F.x1 - F.x0) / 2 : ctx.wide, z, x: cx, squeeze: 1 }); store.floor = floor; store.z = z; store.x = cx; store.scroll = (store.scroll || 0) + dt * (S.scroll || 0) * (sig.bpm || 120) / 120; store.ok = true;
+      t.step(sig, dt, g, floor, { wide: F ? (F.x1 - F.x0) / 2 : ctx.wide, z, x: cx, squeeze: 1, mid: 0.05 }); store.floor = floor; store.z = z; store.x = cx; store.scroll = (store.scroll || 0) + dt * (S.scroll || 0) * (sig.bpm || 120) / 120; store.ok = true;
     },
     prepare(ctx) {
-      const { store, sig, common } = ctx; if (!store.ok) return { uOk: 0, uSet: S.set, uFl: -0.93, uAim: [0, 0, 0], uKeyP: [0, 3, 2], uKeyC: [0, 0, 0], uFillC: [0, 0, 0], uRimA: [0, 0, 0], uRimB: [0, 0, 0], uLamp: [1, 1, 0, 0], uShadow: null, uScroll: 0 };
+      const { store, sig, common, room } = ctx; if (!store.ok) return { uOk: 0, uSet: S.set, uFl: -0.93, uAim: [0, 0, 0], uKeyP: [0, 3, 2], uKeyC: [0, 0, 0], uFillC: [0, 0, 0], uRimA: [0, 0, 0], uRimB: [0, 0, 0], uLamp: [1, 1, 0, 0], uShadow: null, uScroll: 0 };
       const p = common.uPal, R = rng(Math.floor(ctx.seed * 1e6) + 3), side = R() < 0.5 ? -1 : 1, x = store.x, z = store.z, f = store.floor, a = ctx.g[9] * 0.8 + 0.25, sway = 0.18 * Math.sin(sig.flow * 0.21), pal = (i, k) => [p[i * 3] * k, p[i * 3 + 1] * k, p[i * 3 + 2] * k];
       const key = [x + side * (0.8 * a + 0.35) + sway, f + 2.55, z + 2.7], aim = [x, f + 0.62, z], w = WARM[S.set] || [1, 0.92, 0.84], hot = 1.85 + 0.6 * sig.pulse * sig.energy + (sig.dropAge < 2 ? 1.2 * Math.exp(-sig.dropAge * 3) : 0), dim = sig.state === 'break' ? 0.72 : 1;
-      const L = { uKeyP: key, uKeyC: w.map((c, i) => c * hot * dim * (0.85 + 0.15 * p[12 + i])), uAim: aim, uRimA: pal(0, 0.75 + 0.75 * sig.pulse), uRimB: pal(1, 0.75 + 0.75 * sig.pulse), uFillC: [0, 1, 2].map((i) => 0.07 + 0.05 * p[9 + i]), uLamp: [3, 1, S.haze ?? 1, f], uLVP: ortho(lookAt(key, aim), 1.95, 1, 7), uSet: S.set, uFl: f, uScroll: store.scroll, uShadow: store.co.shadow, uOk: 1 };
+      const L = { uKeyP: key, uKeyC: w.map((c, i) => c * hot * dim * (0.85 + 0.15 * p[12 + i])), uAim: aim, uRimA: pal(0, 0.75 + 0.75 * sig.pulse), uRimB: pal(1, 0.75 + 0.75 * sig.pulse), uFillC: [0, 1, 2].map((i) => 0.07 + 0.05 * p[9 + i]), uLamp: [3, 1, S.haze ?? 1, f], uLVP: ortho(lookAt(key, aim), 1.95, 1, 7), uSet: S.set, uReal: room.floor ? 1 : 0, uClipY: S.bust && room.floor ? f : -99, uFl: f, uScroll: store.scroll, uShadow: store.co.shadow, uOk: 1 };
       const A = { rose: [0, 0.16, 0.021, 4], gold: [1, 0.12, 0.011, 4], marigold: [2, 0.2, 0.017, 4.4], confetti: [3, 0.24, 0.015, 4.6], ember: [4, 0.22, 0.0055, 3.6] }[S.petals]; // the air fills up after a drop and thins out in a break
       store.much = damp(store.much ?? 0.2, sig.dropAge < 9 ? 1 : 0.1 + 0.4 * sig.energy, sig.dropAge < 1 ? 6 : 0.5, sig.dt); L.air = A ? { kind: A[0], speed: A[1], size: A[2] * 1.1, spread: A[3], clock: sig.flow * 0.6 + sig.time * 0.5, floor: f, much: store.much, at: [x, 0, z] } : null;
       store.L = L; store.co.upload(store.troupe.figs, store.troupe.data, store.troupe.rows); store.co.shadows(store.troupe.figs, L.uLVP); return L;
@@ -65,4 +67,6 @@ export const strut = make('strut', 'Strut', 'Three in heels walking out of the n
 export const duende = make('duende', 'Duende', 'Flamenco: round arms, hard heels, a storm of ruffles', { break: 0.8, build: 0.9, groove: 0.6 }, T(0.55, 0.9, 0.6, 0.4, 0.8));
 export const silk = make('silk', 'Silk', 'Barefoot on black water with four metres of silk', { break: 1, intro: 0.9, outro: 0.9 }, T(0.55, 0.85, 0.35, 0.3, 1));
 export const afterhours = make('afterhours', 'After hours', 'Fringe, sequins and hips under a mirror ball', { groove: 1, peak: 0.7 }, T(0.5, 0.95, 0.75, 0.7, 0.6));
+export const colossus = make('colossus', 'Colossus', 'One dancer three storeys tall, in chrome, gold, black glass, marble, pearl or light', { build: 0.9, drop: 1, peak: 0.8, break: 0.8, intro: 0.9 }, T(1, 0.8, 0.4, 0.5, 0.7), { glow: 0.6 });
+export const visage = make('visage', 'Visage', 'A face as big as the wall, flesh or metal, looking back at the room', { break: 1, build: 0.8, intro: 1 }, T(1, 0.7, 0.25, 0.4, 0.9), { glow: 0.55 });
 export const crew = make('crew', 'The crew', 'Your own dance floor: a handful of people who know the track', { groove: 1, peak: 1, drop: 0.8 }, T(0.45, 0.9, 0.9, 0.8, 0.6));

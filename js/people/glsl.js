@@ -52,7 +52,8 @@ void main(){
     float a = topCut(vR, vZ), b = botCut(vR, vZ), c = shoeCut(vR, vZ), d = max(max(a, b), c), k = smoothstep(-.002, .045, d); vec3 cn = aCnrm.xyz / 127.;
     p += k * aCloth.xyz / 104000. + cn * (c > 0. ? .0035 : a > b ? uTopB.z : uBot.z) * smoothstep(-.012, .012, d); n = normalize(mix(n, cn, k));
   }
-  bend(aBone, aWeight, p, n, t); vP = p; vN = n; gl_Position = project(p);
+  if (uKind == 2) t = aCloth.xyz;
+  bend(aBone, aWeight, p, n, t); vP = p; vN = n; if (uKind == 2) vZ.xyz = t; gl_Position = project(p);
 }`;
 
 /** Simulated cloth: a grid of points in a texture, drawn four times finer than it is simulated. */
@@ -187,11 +188,25 @@ Mat fabric(int s, vec2 q, float px, float e, vec3 p, inout vec3 n, float ao){
 export const FS_PERSON = `
 in vec3 vP, vN, vR; in vec4 vZ;
 uniform int uKind; uniform sampler2D uTex, uPaint; uniform vec4 uTone, uMake, uHairC; // skin tone + sheen | lips, eyes, nails, beard | hair colour + gloss
-uniform vec3 uLip; uniform float uMirror; uniform vec2 uFaceY; // where hair may begin
+uniform vec4 uStatue; // 0 flesh, 1 chrome, 2 gold, 3 black glass, 4 marble, 5 mother of pearl, 6 light under the skin | glow
+uniform float uClipY; uniform vec3 uLip; uniform float uMirror; uniform vec2 uFaceY; // where hair may begin
 ${CUT.replace('uniform vec4 uTop', 'uniform vec4 uTop')}
+vec4 statue(vec3 v, vec3 n, float ao){
+  int k = int(uStatue.x + .5); vec3 q = vR * 6., rn = vR; float vein = 0., nv = max(dot(n, v), 0.); vec3 r = reflect(-v, n), c;
+  if (uKind == 0) { float g = lum(texture(uTex, vUV).rgb); n = bump(n, vP, g * .0025, 1.); r = reflect(-v, n); }
+  if (k == 4) { vein = pow(1. - abs(fbm(vec3(q * .6)) * 2. - 1.), 9.) + .5 * pow(1. - abs(fbm(vec3(q * 1.7 + 4.)) * 2. - 1.), 12.); Mat m = Mat(mix(vec3(.72, .69, .66), vec3(.12, .11, .13), sat(vein)), .32, 0., .55, .1, ao, 0., vec3(0.), 0., vec3(0.)); float cr = smoothstep(.985, .999, 1. - abs(fbm(vec3(q * .9 + 9.)) * 2. - 1.)); m.glow = cyc(q.y * .05) * cr * (1.5 + 5. * uPulse) * (.3 + uEnergy); return vec4(shade(vP, n, v, m), 1.); }
+  Mat m = Mat(k == 2 ? vec3(1., .6, .2) : k == 3 ? vec3(.012) : k == 5 ? vec3(.86, .84, .82) : vec3(.93, .94, .97), k == 3 ? .06 : k == 5 ? .22 : k == 2 ? .16 : .07, k == 3 || k == 5 ? 0. : 1., 0., 0., ao, 0., vec3(0.), 0., vec3(0.));
+  if (k == 6) { float f = pow(1. - nv, 2.4), w = fbm(vec3(q * .7 + vec3(0., -uFlow * .5, 0.))), l = smoothstep(.03, .0, abs(fract(w * 7. - uBeat * .25) - .5) * .5); c = cyc(w + uPhrase) * (f * 2.2 + l * (1. + 2.5 * uPulse)) + env(r) * .16; return vec4(c * mix(.4, 1., ao), 1.); }
+  c = shade(vP, n, v, m) * (k < 3 ? .55 : 1.) + (k == 3 || k == 5 ? env(r) * (.04 + .96 * pow(1. - nv, 5.)) * 1.4 : env(r) * m.alb * .75 * mix(.45, 1., ao));
+  if (k == 5 || k == 1) c *= mix(vec3(1.), .55 + .9 * film(nv, .8 + .5 * fbm3(vec3(q * .4))), k == 5 ? .75 : .22);
+  float run = exp(-pow((vR.y - fract(uBeat * .25) * 2.4) * 9., 2.)); c += cyc(vR.y * .4 + uPhrase) * run * uStatue.y * (.4 + uPulse); // a band of light climbing with the bar
+  return vec4(c, 1.); }
 vec4 scene_(){
-  if (uMirror > -90. && vP.y < uMirror - .002) discard;
+  if (uMirror > -90. && vP.y < uMirror - .002 || vP.y < uClipY) discard;
   vec3 v = normalize(uEyeP - vP), n = normalize(vN); if (uKind > 1 && dot(n, v) < 0.) n = -n; float ao = vZ.w;
+  if (uStatue.x > .5 && (uKind == 0 || uKind == 5 || uKind == 4)) { // the figure is stone or metal; what it wears is still cloth
+    float a = uKind == 0 ? topCut(vR, vZ) : -1., b = uKind == 0 ? botCut(vR, vZ) : -1.; if (max(a, b) <= 0.) return statue(v, n, ao * (1. - .5 * smoothstep(-.02, 0., max(a, b))));
+    vec2 q = vec2(atan(vR.x, vR.z) * .15, vR.y); float cr = noise(vec3(vR.xy * vec2(9., 26.), vR.z * 9.)); vec3 nn = bump(n, vP, cr * .006, .6); Mat f = fabric(a > 0. ? 0 : 1, q, length(fwidth(vR)), a > 0. ? a : b, vP, nn, ao); return vec4(shade(vP, nn, v, f), 1.); }
   if (uKind == 0) {
     vec3 t = texture(uTex, vUV).rgb; vec4 mk = texture(uPaint, vUV); t *= t; float g = lum(t);
     float dt = topCut(vR, vZ), db = botCut(vR, vZ), ds = shoeCut(vR, vZ), e = max(max(dt, db), ds), w = fwidth(e) + 1e-5, k = smoothstep(-w, w, e);
@@ -212,7 +227,7 @@ vec4 scene_(){
     return vec4(shade(vP, n, v, m), 1.);
   }
   if (uKind == 1) { // eyes: a wet lens over a painted iris
-    vec4 tx = texture(uTex, vUV); if (tx.a < .5) discard; if (dot(n, v) < 0.) n = -n; vec3 t = tx.rgb; t *= t; Mat m = Mat(t * .5, .1, 0., .35, 0., .62, 0., vec3(0.), 0., vec3(0.)); vec3 c = shade(vP, n, v, m); vec3 r = reflect(-v, n); c += uKeyC * .5 * smoothstep(.965, .985, dot(r, normalize(uKeyP - vP))); return vec4(c, 1.);
+    vec4 tx = texture(uTex, vUV); if (tx.a < .5) discard; if (dot(n, v) < 0.) n = -n; vec3 t = tx.rgb; t *= t; if (uStatue.x > .5) { float ir = smoothstep(.42, .2, lum(t)); vec3 g = uStatue.x > 3.5 && uStatue.x < 4.5 ? vec3(.6) : cyc(uPhrase + .3) * ir * (2. + 6. * uPulse) + .02; return vec4(shade(vP, n, v, Mat(vec3(.02), .06, 0., 0., 0., .6, 0., vec3(0.), 0., g * uStatue.z)), 1.); } Mat m = Mat(t * .5, .1, 0., .35, 0., .62, 0., vec3(0.), 0., vec3(0.)); vec3 c = shade(vP, n, v, m); vec3 r = reflect(-v, n); c += uKeyC * .5 * smoothstep(.965, .985, dot(r, normalize(uKeyP - vP))); return vec4(c, 1.);
   }
   vec4 t = texture(uTex, vUV); float a = t.a;
   if (uKind == 3) { a = smoothstep(.12, .6, a); if (a < .02) discard; Mat m = Mat(uHairC.rgb * .5, .6, 0., 0., 0., 1., 0., vec3(0.), 0., vec3(0.)); return vec4(shade(vP, n, v, m), a); }
@@ -222,8 +237,9 @@ vec4 scene_(){
     else { float cr = noise(vec3(vR.xy * vec2(12., 30.), vR.z * 10.)); n = bump(n, vP, cr * .006 + lum(b) * .002, .7); }
     float l = lum(b); Mat m = Mat(mix(b, uHairC.rgb * (.35 + .65 * min(l * uHairC.w, 2.)), step(0., uHairC.w) * (1. - smoothstep(.45, .7, l))), .62, 0., 0., .5, ao, 0., vec3(0.), 0., vec3(0.)); return vec4(shade(vP, n, v, m), 1.); }
   // hair: two shifted highlights along the strand, light leaking through the tips
-  float w = fwidth(a); a = sat((a - .42) / max(w, .06) + .5); if (a < .03) discard;
-  float l = lum(t.rgb * t.rgb); vec3 T = along(vP, vUV, n); T = normalize(T + n * (l * 1.6 - .28)); vec3 b = uHairC.rgb * (.3 + 2.4 * l) , c = vec3(0.); float occ = ao * ao, sh = lit(vP, n);
+  float w = fwidth(a); a = sat((a - .42) / max(w, .24) + .5); if (a < .03) discard;
+  if (uStatue.x > .5) { float l = lum(t.rgb); vec3 nn = normalize(n + normalize(vZ.xyz + 1e-6) * (l - .35) * .9); return vec4(statue(v, nn, ao * ao).rgb * (.35 + l), a); }
+  float l = lum(t.rgb * t.rgb); vec3 T = normalize(vZ.xyz - n * dot(n, vZ.xyz) + 1e-6); T = normalize(T + n * (l * 1.6 - .28)); vec3 b = uHairC.rgb * (.3 + 2.4 * l) , c = vec3(0.); float occ = ao * ao, sh = lit(vP, n);
   for (int i = 0; i < 3; i++) { vec3 L = i == 0 ? uKeyP - vP : i == 1 ? vec3(-.86, .42, -.62) : vec3(.86, .3, -.66), K = i == 0 ? uKeyC * uLamp.x / (uLamp.x + dot(L, L) * .5) * sh : i == 1 ? uRimA : uRimB; L = normalize(L); vec3 h = normalize(L + v);
     float tl = dot(T, L), dh = sqrt(max(0., 1. - tl * tl)), t1 = dot(normalize(T + n * .12), h), t2 = dot(normalize(T - n * .16), h); float s1 = pow(max(0., 1. - t1 * t1), 90. * uHairC.w), s2 = pow(max(0., 1. - t2 * t2), 18. * uHairC.w), wr = sat(dot(n, L) * .6 + .4);
     c += K * (b * dh * wr * .8 + vec3(s1) * .14 * wr + b * s2 * 1.5 * wr + b * pow(sat(dot(-v, L)), 6.) * 1.4) * mix(.35, 1., occ); }

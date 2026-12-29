@@ -1,23 +1,25 @@
-import { colossus, dancers, hunt, leviathan } from './bodies.js';
-import { medusa, visage } from './creatures.js';
+import { hunt, leviathan } from './bodies.js';
+import { medusa } from './creatures.js';
 import { cathedral, kinetic, tunnel } from './architecture.js';
 import { ferro, fractal, singularity, storm } from './matter.js';
 import { hyperbolic, lasers, optic, ridges, signal } from './lines.js';
 import { ricochet } from './ricochet.js';
-import { afterhours, bhangra, crew, duende, filmi, garba, kathak, oasis, silk, strut, tango, temple, velvet } from './people.js';
+import { afterhours, bhangra, colossus, crew, duende, filmi, garba, kathak, oasis, silk, strut, tango, temple, velvet, visage } from './people.js';
 import { collapse, coral, fluid, swarm } from './sims.js';
 
 /** Every world in the show, in the order the remote lists them. */
 export const SCENES = [
   temple, kathak, garba, bhangra, filmi,
   tango, velvet, oasis, strut, duende, silk, afterhours, crew,
-  colossus, dancers, visage, hunt, leviathan, medusa,
+  colossus, visage, hunt, leviathan, medusa,
   ricochet, collapse, kinetic, cathedral, tunnel,
   swarm, fluid, ferro, coral, storm, singularity, fractal,
   lasers, optic, signal, ridges, hyperbolic,
 ];
 export const GROUPS = [
-  { name: 'Figures', ids: ['colossus', 'dancers', 'visage', 'hunt', 'leviathan', 'medusa'] },
+  { name: 'Indian', ids: ['temple', 'kathak', 'garba', 'bhangra', 'filmi'] },
+  { name: 'Slow burn', ids: ['tango', 'velvet', 'oasis', 'strut', 'duende', 'silk', 'afterhours'] },
+  { name: 'Figures', ids: ['crew', 'colossus', 'visage', 'hunt', 'leviathan', 'medusa'] },
   { name: 'Architecture', ids: ['ricochet', 'collapse', 'kinetic', 'cathedral', 'tunnel'] },
   { name: 'Matter', ids: ['swarm', 'fluid', 'ferro', 'coral', 'storm', 'singularity', 'fractal'] },
   { name: 'Light', ids: ['lasers', 'optic', 'signal', 'ridges', 'hyperbolic'] },
@@ -26,9 +28,9 @@ export const byId = Object.fromEntries(SCENES.map((s) => [s.id, s]));
 
 /** Genes worth putting under a finger, by scene. The rest stay with the director. */
 export const KNOBS = {
-  colossus: [[0, 'Material'], [1, 'Backdrop'], [2, 'Size'], [8, 'Build']],
-  dancers: [[0, 'Material'], [1, 'Stage'], [2, 'Crew size'], [6, 'Canon']],
-  visage: [[0, 'Material'], [3, 'Turn'], [5, 'Iridescence']],
+  ...Object.fromEntries(['temple', 'kathak', 'garba', 'bhangra', 'filmi', 'tango', 'velvet', 'oasis', 'strut', 'duende', 'silk', 'afterhours', 'crew'].map((k) => [k, [[9, 'Lamp angle'], [6, 'Together or in canon']]])),
+  colossus: [[9, 'Lamp angle']],
+  visage: [[3, 'Turn'], [9, 'Lamp angle']],
   hunt: [[2, 'Animal'], [0, 'Material'], [1, 'Backdrop'], [3, 'Pack size']],
   leviathan: [[0, 'Material'], [1, 'Backdrop'], [2, 'Girth'], [3, 'Coils']],
   medusa: [[1, 'How many'], [2, 'Tint']],

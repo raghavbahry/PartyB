@@ -66,9 +66,9 @@ def main():
     beard = jaw * head * (1 - m_lip) * (1 - np.clip(1 - np.hypot(ax / .16, (X[..., 1] - mouth[1] + .13) / .035), 0, 1) * .5)
     m3 = np.where(head, beard, np.maximum(nails, sole))
     # where hair grows: soft at the forehead and temples, so a hairline never looks like a cap
-    rel = X - J['head']; el = J['eye.L']; fr = np.clip(rel[..., 2] / .9, -1, 1); line = el[1] + .62 - .55 * np.clip(ax - .35, 0, 1) - 1.1 * np.clip(.42 - fr, 0, 1)
-    rnd = np.random.default_rng(3).normal(size=(N, N)).astype(np.float32)[..., None]; streak = box(box(rnd, 1), 1)[..., 0]; streak /= streak.std()
-    scalp = np.clip((X[..., 1] - line) / .34 + streak * .13, 0, 1) * head; m_lip = np.maximum(m_lip, scalp * (X[..., 1] > el[1] - .5) * (1 - m_lip))
+    rel = X - J['head']; el = J['eye.L']; fr = np.clip(rel[..., 2] / .9, -1, 1); line = el[1] + .56 - .62 * np.clip(ax - .3, 0, 1) - 1.25 * np.clip(.46 - fr, 0, 1)
+    rnd = np.random.default_rng(3).normal(size=(N, N)).astype(np.float32)[..., None]; streak = box(rnd, 1)[..., 0]; streak /= streak.std()
+    scalp = np.clip((X[..., 1] - line) / .3 + streak * .1, 0, 1) ** 1.6 * head; m_lip = np.maximum(m_lip, scalp * (X[..., 1] > el[1] - .5) * (1 - m_lip))
     paint = np.stack([m_lip, m_eye, m3], -1) * hit[..., None]
     im = Image.fromarray((np.clip(paint, 0, 1) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(.8)); im.save(f'{o.out}/paint.webp', quality=88, method=6)
 

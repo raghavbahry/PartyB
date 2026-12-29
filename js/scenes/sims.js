@@ -33,6 +33,15 @@ function pass(ctx, p, target, u) {
 }
 
 // ---- fluid ---------------------------------------------------------------------
+/** Where the fluid may be: a coarse map of the sheet with the dark parts of the walls as solid islands. */
+function islands(ctx, d, w, h) {
+  const { store, gpu, room } = ctx; if (store.openFor === room && store.open) return store.open; if (store.open) gpu.free(store.open); store.openFor = room;
+  const cuts = room.views.flatMap((v) => (v.surface?.cuts || []).filter((c) => c.solid !== false).map((c) => [v, c])); if (!cuts.length) return (store.open = gpu.texture(1, 1, { data: new Uint8Array([255]), format: 'r8' }));
+  const m = new Uint8Array(w * h).fill(255);
+  for (const [v, c] of cuts) { const uu = v.flatU[0] ** 2 + v.flatU[1] ** 2, vv = v.flatV[0] ** 2 + v.flatV[1] ** 2; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const px = d[0] + (d[2] * (x + 0.5)) / w - v.flatO[0], py = d[1] + (d[3] * (y + 0.5)) / h - v.flatO[1], a = ((px * v.flatU[0] + py * v.flatU[1]) / uu - c.x - c.w / 2) / (c.w / 2), b = ((px * v.flatV[0] + py * v.flatV[1]) / vv - c.y - c.h / 2) / (c.h / 2); if (c.round ? a * a + b * b < 1 : Math.abs(a) < 1 && Math.abs(b) < 1) m[y * w + x] = 0; } }
+  return (store.open = gpu.texture(w, h, { data: m, format: 'r8' }));
+}
+
 export const fluid = {
   id: 'fluid', name: 'Ink', about: 'Navier-Stokes fluid. Kicks detonate in it, the lead line stirs it',
   roles: { break: 0.9, groove: 0.8, intro: 0.8, drop: 0.5 },
@@ -52,10 +61,10 @@ export const fluid = {
     store.dom = d;
     const { vel, prs, tmp, dye } = store;
     const h = Math.min(dt, 1 / 30), tx = [1 / vw, 1 / vh], ext = [d[2], d[3]];
-    const adv = prog(ctx, 'fl.adv', `${SIM}uniform sampler2D uV, uS; uniform vec2 uExt; uniform float uH, uK;
+    const adv = prog(ctx, 'fl.adv', `${SIM}uniform sampler2D uV, uS, uOpen; uniform vec2 uExt; uniform float uH, uK;
       void main(){ vec2 v = texture(uV, vUV).xy; vec2 a = vUV - uH * v / uExt; vec4 s = texture(uS, a);
-        o = s * uK; }`);
-    pass(ctx, adv, vel.write, { uV: vel.read, uS: vel.read, uExt: ext, uH: h, uK: Math.exp(-h * 0.35) }); vel.swap();
+        o = s * uK * texture(uOpen, vUV).r; }`), open = islands(ctx, d, vw, vh);
+    pass(ctx, adv, vel.write, { uV: vel.read, uS: vel.read, uExt: ext, uH: h, uK: Math.exp(-h * 0.35), uOpen: open }); vel.swap();
     // Forces: stirring rods on Lissajous paths, blasts on kicks, heat rising.
     const em = store.em ||= Array.from({ length: 5 }, () => [0, 0]);
     const S = new Float32Array(20), F = new Float32Array(20), C = new Float32Array(15);
@@ -92,14 +101,14 @@ export const fluid = {
     const jac = prog(ctx, 'fl.jac', `${SIM}uniform sampler2D uP, uD; uniform vec2 uT;
       void main(){ float s = texture(uP, vUV + vec2(uT.x, 0.)).r + texture(uP, vUV - vec2(uT.x, 0.)).r + texture(uP, vUV + vec2(0., uT.y)).r + texture(uP, vUV - vec2(0., uT.y)).r; o = vec4((s - texture(uD, vUV).r) * .25, 0., 0., 1.); }`);
     for (let i = 0; i < 18; i++) { pass(ctx, jac, prs.write, { uP: prs.read, uD: tmp, uT: tx }); prs.swap(); }
-    const grad = prog(ctx, 'fl.grad', `${SIM}uniform sampler2D uP, uV; uniform vec2 uT;
-      void main(){ vec2 g = vec2(texture(uP, vUV + vec2(uT.x, 0.)).r - texture(uP, vUV - vec2(uT.x, 0.)).r, texture(uP, vUV + vec2(0., uT.y)).r - texture(uP, vUV - vec2(0., uT.y)).r); o = vec4(texture(uV, vUV).xy - g * .5, 0., 0.); }`);
-    pass(ctx, grad, vel.write, { uP: prs.read, uV: vel.read, uT: tx }); vel.swap();
-    pass(ctx, adv, dye.write, { uV: vel.read, uS: dye.read, uExt: ext, uH: h, uK: Math.exp(-h * lerp(0.35, 0.8, sig.energy)) }); dye.swap();
+    const grad = prog(ctx, 'fl.grad', `${SIM}uniform sampler2D uP, uV, uOpen; uniform vec2 uT;
+      void main(){ vec2 g = vec2(texture(uP, vUV + vec2(uT.x, 0.)).r - texture(uP, vUV - vec2(uT.x, 0.)).r, texture(uP, vUV + vec2(0., uT.y)).r - texture(uP, vUV - vec2(0., uT.y)).r); o = vec4((texture(uV, vUV).xy - g * .5) * texture(uOpen, vUV).r, 0., 0.); }`);
+    pass(ctx, grad, vel.write, { uP: prs.read, uV: vel.read, uT: tx, uOpen: open }); vel.swap();
+    pass(ctx, adv, dye.write, { uV: vel.read, uS: dye.read, uExt: ext, uH: h, uK: Math.exp(-h * lerp(0.35, 0.8, sig.energy)), uOpen: open }); dye.swap();
     pass(ctx, splat, dye.write, { ...su, uS: dye.read, uMode: 1 }); dye.swap();
   },
   uniforms: ({ store }) => ({ uDye: store.dye?.read, uVel: store.vel?.read, uDom: store.dom || [0, 0, 1, 1], uDT: store.dye ? [1 / store.dye.w, 1 / store.dye.h] : [1, 1] }),
-  dispose({ gpu, store }) { for (const k of ['vel', 'prs', 'tmp', 'dye']) if (store[k]) { gpu.free(store[k]); store[k] = null; } },
+  dispose({ gpu, store }) { for (const k of ['vel', 'prs', 'tmp', 'dye', 'open']) if (store[k]) { gpu.free(store[k]); store[k] = null; } store.openFor = null; },
   glsl: `
 uniform sampler2D uDye, uVel; uniform vec4 uDom; uniform vec2 uDT;
 vec3 D(vec2 q){ return texture(uDye, q).xyz; }

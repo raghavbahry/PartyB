@@ -20,9 +20,9 @@ const tailor = (ch, rig) => { let t = tailors.get(ch); if (!t) { t = new Tailor(
 function spineLine(t, n, length, out = 0.022) { const H = t.J[t.ix.head], pts = []; let y = H[1] + 0.005; const z0 = (() => { let z = 0; const v = t.ch.views['hair_bun.pos']; if (!v) return H[2] - 0.1; for (let i = 0; i < v.length; i += 4) { const yy = (v[i + 1] + 32000) / 26000; if (Math.abs(yy - y) < 0.03) z = Math.min(z, v[i + 2] / 26000); } return z; })(); pts.push([0, y, z0 - 0.004]); for (let i = 1; i <= n; i++) { y -= length / n; const q = y < t.y(1.02) ? t.around(Math.max(y, t.y(0.02)), Math.PI) : null; pts.push([0, y, Math.min(q ? q.p[2] - out : pts[i - 1][2] - 0.002, z0 + 0.02)]); } return pts; }
 
 export class Troupe {
-  constructor(style, got, seed) {
+  constructor(style, got, seed, genes, scale) {
     this.style = STYLES[style]; this.got = got; this.R = rng(Math.floor(seed * 1e6) + 11); this.seed = seed; this.data = new Float32Array(CLOTH_W * 512 * 4); this.rows = 0; this.figs = []; this.first = true;
-    const S = this.style, look = S.look ? S.look(this.R) : {}; this.look = look; const cast = S.cast(this.R, look); this.scale = S.scale || 0.95;
+    const S = this.style, look = S.look ? S.look(this.R, genes) : {}; this.look = look; const cast = S.cast(this.R, look); this.scale = scale || S.scale || 0.95;
     cast.forEach((c, k) => this.figs.push(this.make(c, k, cast.length, look)));
     this.figs.forEach((f) => { if (f.partner !== undefined) f.mate = this.figs[f.partner]; });
   }
@@ -31,7 +31,7 @@ export class Troupe {
     const J = new Jewels(t), braid = c.braid ? spineLine(t, 14, c.braid) : null, kit = c.wear(t, J, { base, hairs, braid, scale: sc, look, R: this.R, k }), tone = SKIN[c.tone || 'wheat'], mean = MEAN[ch.male ? 'm' : 'f'];
     const f = {
       ...c, r, ch, rig, t, pics: got, base, seed: this.R(), body: [ch.neck - ch.crotch, 0.52, 0.8, t.axisZ(t.y(0.95))], skin: ch.male ? 'skin_m.webp' : 'skin_f.webp', face: [0, 0], tone: [tone[0] / mean[0], tone[1] / mean[1], tone[2] / mean[2], c.glow ?? 0.5],
-      make: [c.lips ?? 0.75, c.kohl ?? 0.8, c.alta || 0, c.beard || 0], lip: c.lip || [0.33, 0.03, 0.045], hairC: c.hairC || [0.022, 0.013, 0.01, 1], fitC: c.fitC || [0.05, 0.05, 0.06, -1], outfit: kit.outfit, gems: J.done(), cloths: kit.cloths || [], heels: c.heels || 0, hand: { L: HANDS.soft, R: HANDS.soft, from: { L: HANDS.soft, R: HANDS.soft }, t: 1, at: -99 }, spin: 0, spinV: 0, blink: 1 + this.R() * 3, shut: 0,
+      make: [c.lips ?? 0.75, c.kohl ?? 0.8, c.alta || 0, c.beard || 0], lip: c.lip || [0.33, 0.03, 0.045], hairC: c.hairC || [0.022, 0.013, 0.01, 1], fitC: c.fitC || [0.05, 0.05, 0.06, -1], outfit: kit.outfit, gems: J.done(), cloths: kit.cloths || [], heels: c.heels || 0, hand: { L: HANDS.soft, R: HANDS.soft, from: { L: HANDS.soft, R: HANDS.soft }, t: 1, at: -99 }, statue: look.statue, spin: 0, spinV: 0, blink: 1 + this.R() * 3, shut: 0,
     };
     f.cloths.forEach((q) => { q.row = this.rows; q.grid = new Float32Array(q.cols * q.rows * 3); this.rows += q.rows; });
     f.all = new Body(r, 'all'); f.low = new Hull(r); f.nape = new Body(r, 'hair');
@@ -49,6 +49,7 @@ export class Troupe {
     this.quiet = damp(this.quiet || 0, calm, 1.2, dt);
     for (const f of this.figs) {
       const r = f.r, lag = (f.lag || 0) * (0.3 + g[6]);
+      if (S.bust) { this.bust(f, r, sig, g, floor, opt); f.bones = r.matrices(null); this.expression(f, sig, dt, S); continue; }
       // ---- the dance itself
       const lead = f.mate && f.partner < this.figs.indexOf(f) ? f.mate : null, phrase = S.phrase || 8, beat = B - lag;
       if (lead) { const w = lead.player.now; if (w && f.player.now?.at !== w.at) { const c = w.c.pair; f.player.start(w.at, bpm, {}, { ...w, c: f.player.constructor.clip(this.got.moves, c) }); f.player.now.at = w.at; } }
@@ -92,6 +93,13 @@ export class Troupe {
     const h = f.hand, every = S.handEvery || 4, now = Math.floor((B - (f.lag || 0)) / every); if (now !== h.at) { h.at = now; const set = f.shapes || S.shapes || [['soft', 'soft']], p = set[Math.floor(rng(Math.floor(f.player.R.seed ?? this.seed * 1e4) + now * 31 + (S.unison ? 0 : f.seed * 1e4))() * set.length)]; h.from = { L: h.now?.L || h.L, R: h.now?.R || h.R }; const m = f.player.now?.mirror; h.L = HANDS[p[m ? 1 : 0]] || p[m ? 1 : 0]; h.R = HANDS[p[m ? 0 : 1]] || p[m ? 0 : 1]; h.t = 0; }
     h.t = Math.min(1, h.t + sig.dt * 3.2); const k = h.t * h.t * (3 - 2 * h.t); h.now = { L: blendHand(h.from.L, h.L, k), R: blendHand(h.from.R, h.R, k) }; if (S.ripple) for (const s of 'LR') h.now[s] = { ...h.now[s], curl: h.now[s].curl.map((c, i) => c.map((x) => x + S.ripple * 0.3 * Math.max(0, Math.sin(B * Math.PI * 0.5 - i * 0.55 + (s === 'L' ? 0 : 2))))) };
     f.r.hand('L', h.now.L); f.r.hand('R', h.now.R);
+  }
+
+  /** A head as big as the wall: only the neck and the eyes act. */
+  bust(f, r, sig, g, floor, opt) {
+    const s = r.place.s, H = r.J[r.i('head')], b = sig.beat * 0.0625, turn = f.side ? f.side * -(1.18 - 0.2 * Math.sin(b * TAU)) : 0.75 * Math.sin(b * TAU * 0.5 + f.seed * 6) * (0.4 + g[3]), nod = 0.1 * Math.sin(b * TAU * 1.5 + 1) - 0.05 - 0.05 * sig.pulse * sig.energy; r.reset();
+    for (const [n, k] of [['neck01', 0.2], ['neck02', 0.25], ['neck03', 0.2], ['head', 0.35]]) r.set(n, Q.euler(nod * k, turn * k * 0.55, 0.12 * Math.sin(b * TAU + f.seed * 5) * k)); for (const e of 'LR') r.set(`eye.${e}`, Q.euler(0.06 * Math.sin(sig.time * 0.7), f.side ? 0 : -turn * 0.35 + 0.08 * Math.sin(sig.time * 0.5 + f.seed), 0));
+    r.root = [0, 0, 0]; r.solve(); r.place.yaw = turn * 0.45; r.place.p = [(opt.x || 0) + (f.side || 0) * (opt.wide || 1.6) * 0.42, (opt.mid ?? 0) - (H[1] + 0.055) * s, (opt.z || 0) - 0.55]; void floor;
   }
 
   /** Where they stand on the stage and which way they turn. */

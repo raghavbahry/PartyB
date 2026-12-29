@@ -80,6 +80,14 @@ export class Company {
       vao = gl.createVertexArray(); gl.bindVertexArray(vao);
       for (const [k, loc] of PART) attr(B, ch.arrays[`${slot}.${k}`], loc);
       attr(B, ch.arrays[`${slot}.uv`], 7, true); skin(B, ch.arrays[`${slot}.bones`], ch.arrays[`${slot}.weights`]); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, BI);
+      if (slot.startsWith('hair')) { // which way each strand runs, averaged over its neighbours so highlights flow
+        const P = ch.views[`${slot}.pos`], U = ch.views[`${slot}.uv`], I = ch.views[`${slot}.index`], t = new Float32Array((P.length / 4) * 3);
+        for (let i = 0; i < I.length; i += 3) { const [a, b, c] = [I[i], I[i + 1], I[i + 2]], e = [0, 1, 2].map((k) => P[b * 4 + k] - P[a * 4 + k]), f = [0, 1, 2].map((k) => P[c * 4 + k] - P[a * 4 + k]), u1 = U[b * 2] - U[a * 2], v1 = U[b * 2 + 1] - U[a * 2 + 1], u2 = U[c * 2] - U[a * 2], v2 = U[c * 2 + 1] - U[a * 2 + 1], s = Math.sign(u1 * v2 - u2 * v1) || 1; for (const q of [a, b, c]) for (let k = 0; k < 3; k++) t[q * 3 + k] += (f[k] * u1 - e[k] * u2) * s; }
+        const at = new Map(); for (let i = 0; i < t.length / 3; i++) { const key = `${P[i * 4]},${P[i * 4 + 1]},${P[i * 4 + 2]}`, o = at.get(key); if (o) o.push(i); else at.set(key, [i]); }
+        for (const g of at.values()) if (g.length > 1) { const s = [0, 0, 0]; for (const i of g) { const w = t[i * 3] * t[g[0] * 3] + t[i * 3 + 1] * t[g[0] * 3 + 1] + t[i * 3 + 2] * t[g[0] * 3 + 2] < 0 ? -1 : 1; for (let k = 0; k < 3; k++) s[k] += t[i * 3 + k] * w; } for (const i of g) for (let k = 0; k < 3; k++) t[i * 3 + k] = s[k]; }
+        for (let i = 0; i < t.length; i += 3) { const l = Math.hypot(t[i], t[i + 1], t[i + 2]) || 1; t[i] /= l; t[i + 1] /= l; t[i + 2] /= l; }
+        gl.bindBuffer(gl.ARRAY_BUFFER, null); const tb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, tb); gl.bufferData(gl.ARRAY_BUFFER, t, gl.STATIC_DRAW); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 0, 0); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, BI);
+      }
       m[slot] = { vao, count: ch.arrays[`${slot}.index`][1] * 3, at: ch.arrays[`${slot}.index`][0], uvs: 1 };
     }
     // under a tailored outfit only the skin that shows is drawn
@@ -128,10 +136,10 @@ export class Company {
   pass(figs, u, depth = false) {
     const gl = this.g.gl, P = depth ? this.pPersonD : this.pPerson, C = depth ? this.pClothD : this.pCloth, G = depth ? this.pGemD : this.pGem, a2c = !depth && u.smooth;
     const tri = (m) => { gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, m.at); };
-    P.use({ ...u, uBones: this.bones, uMirror: u.uMirror ?? -99, uSkirt: [0, 0, 0, 0] });
+    P.use({ uClipY: -99, ...u, uBones: this.bones, uMirror: u.uMirror ?? -99, uSkirt: [0, 0, 0, 0] });
     figs.forEach((f, r) => {
       const m = this.mesh(f.ch, f.rig), pic = (n) => this.picture(n, f.pics[n]), o = f.outfit;
-      P.set({ uRow: r, uFace: f.face, uBody: f.body, uFaceY: [f.ch.joints[10][1] - 0.02, 0], uTop: o.top || CUT_NONE.top, uTopB: o.topB || CUT_NONE.topB, uTopC: o.topC || CUT_NONE.topC, uBot: o.bot || CUT_NONE.bot, uBotB: o.botB || CUT_NONE.botB, uFab: o.fab, uTone: f.tone, uMake: f.make, uLip: f.lip, uHairC: f.hairC });
+      P.set({ uRow: r, uFace: f.face, uBody: f.body, uFaceY: [f.ch.joints[10][1] - 0.02, 0], uStatue: f.statue || [0, 0, 0, 0], uTop: o.top || CUT_NONE.top, uTopB: o.topB || CUT_NONE.topB, uTopC: o.topC || CUT_NONE.topC, uBot: o.bot || CUT_NONE.bot, uBotB: o.botB || CUT_NONE.botB, uFab: o.fab, uTone: f.tone, uMake: f.make, uLip: f.lip, uHairC: f.hairC });
       P.set({ uKind: 0, uTex: pic(f.skin), uPaint: pic('paint.webp') }); tri((f.fit && m[`${f.fit}.skin`]) || m.body);
       if (f.fit) { const nm = `${f.fit}_n.webp`; P.set({ uKind: 5, uTex: pic(`${f.fit}.webp`), uPaint: f.pics[nm] ? pic(nm) : null, uHairC: f.fitC }); tri(m[f.fit]); P.set({ uHairC: f.hairC }); }
       if (m.eyes && !depth) { P.set({ uKind: 1, uTex: pic('eyes.webp') }); tri(m.eyes); }
@@ -140,7 +148,7 @@ export class Company {
     if (a2c) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     figs.forEach((f, r) => {
       const m = this.mesh(f.ch, f.rig), pic = (n) => this.picture(n, f.pics[n]); P.set({ uRow: r, uFace: f.face, uHairC: f.hairC });
-      if (!depth) { for (const s of ['brows', 'lashes']) if (m[s]) { P.set({ uKind: 3, uTex: pic(`${s}.webp`) }); tri(m[s]); } }
+      P.set({ uStatue: f.statue || [0, 0, 0, 0] }); if (!depth && !(f.statue?.[0] > 0)) { for (const s of ['brows', 'lashes']) if (m[s]) { P.set({ uKind: 3, uTex: pic(`${s}.webp`) }); tri(m[s]); } }
       if (f.hair && m[f.hair]) { P.set({ uKind: 2, uTex: pic(`${f.hair}.webp`) }); tri(m[f.hair]); }
     });
     if (a2c) gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
