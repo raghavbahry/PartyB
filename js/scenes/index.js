@@ -4,10 +4,13 @@ import { cathedral, kinetic, tunnel } from './architecture.js';
 import { ferro, fractal, singularity, storm } from './matter.js';
 import { hyperbolic, lasers, optic, ridges, signal } from './lines.js';
 import { ricochet } from './ricochet.js';
+import { afterhours, bhangra, crew, duende, filmi, garba, kathak, oasis, silk, strut, tango, temple, velvet } from './people.js';
 import { collapse, coral, fluid, swarm } from './sims.js';
 
 /** Every world in the show, in the order the remote lists them. */
 export const SCENES = [
+  temple, kathak, garba, bhangra, filmi,
+  tango, velvet, oasis, strut, duende, silk, afterhours, crew,
   colossus, dancers, visage, hunt, leviathan, medusa,
   ricochet, collapse, kinetic, cathedral, tunnel,
   swarm, fluid, ferro, coral, storm, singularity, fractal,

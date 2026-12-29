@@ -178,7 +178,7 @@ export class Engine {
     if (!p) { p = this.gpu.program(HEAD + scene.glsl + MAIN, undefined, key); this.scenePrograms.set(key, p); }
     return p;
   }
-  ready(id) { return !!byId[id] && this.program(byId[id]).ready(); }
+  ready(id) { const s = byId[id]; return !!s && (!s.loaded || s.loaded()) && this.program(s).ready(); }
   /** Scenes this machine cannot run are quietly left out of the show. */
   broken(id) { return !!this.condemned?.has(id) || !!this.scenePrograms.get(byId[id]?.shader || id)?.failed; }
   condemn(id) { (this.condemned ||= new Set()).add(id); }
@@ -334,8 +334,9 @@ export class Engine {
       s[`use${slot}`] = [w / s.w, h / s.h];
       const seed = this.routing === 'solo' ? layer.seed + v.index * 0.137 : layer.seed;
       const u = { ...common, ...this.viewUniforms(v), uRes: [w, h], uSeed: seed, uG: layer.genes, ...extra };
+      if (scene.before) Object.assign(u, scene.before({ ...ctx, common: u }, part, v));
       g.bind(part); p.use(u); g.quad();
-      if (scene.after) { ctx.common = { ...u }; scene.after(ctx, part, v); }
+      if (scene.after) { ctx.common = { ...u }; scene.after(ctx, part, v, [s.w, s.h]); }
     }
     return true;
   }
