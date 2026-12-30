@@ -16,7 +16,8 @@
 import { clamp, damp, fract, lerp, m3, rng, smoothstep } from '../core/math.js';
 import { SCENES, byId } from '../scenes/index.js';
 import { SCHEMES, easePalette, makePalette } from './palette.js';
-import { SENSE, isPeople, lean, shared, suits, way } from './sense.js';
+import { SENSE, WILD, isPeople, lean, shared, suits, way } from './sense.js';
+import { Trip } from './trip.js';
 
 const TRAITS = ['scale', 'detail', 'motion', 'light', 'organic'];
 const ROLE = { silence: 'intro', intro: 'intro', groove: 'groove', break: 'break', build: 'build', drop: 'drop', peak: 'peak' };
@@ -48,7 +49,7 @@ export class Director {
     this.glitch = 0; this.manualDrop = 0; this.hue = 0;
     this.note = 'Waiting for music';
     this.recent = [];
-    this.ears = {}; this.run = 0; this.fold = 0; this.burst = -99; this.heat = 0;
+    this.trip = new Trip(); this.ears = {}; this.run = 0; this.fold = 0; this.burst = -99; this.heat = 0;
     this.room = { floor: false, angled: false, walls: 1 }; // told by the stage whenever the mapping changes
   }
 
@@ -77,6 +78,7 @@ export class Director {
       w *= fit; if (shared(avoid, s.id)) w *= 2.3; // the music, and the thread from the last one
       const body = isPeople(s.id); w *= body ? [1.25, 0.8, 0.42, 0.2][Math.min(3, Math.max(0, this.run))] : [1.25, 1, 0.6, 0.35][Math.min(3, Math.max(0, -this.run))]; // bodies and worlds take turns
       if (show.love.includes(s.id)) w *= 1.9;
+      if (WILD.has(s.id)) w *= role === 'break' ? 2.6 : role === 'drop' || role === 'peak' ? 1.5 : 1.25; // when the floor drops out, something enormous should swim past
       if (this.room.floor || this.room.angled) w *= s.spatial ? 1.9 : s.grounded && this.room.floor ? 1.35 : 1; // use the room you were given
       w = Math.pow(w, 1.7);
       total += w;
@@ -123,7 +125,7 @@ export class Director {
     }
     this.from = beats ? this.layer : null;
     this.layer = layer; this.mixBeats = beats; this.mixStart = this.beatNow || 0; this.mixT = beats ? 0 : 1; Object.assign(this, wipe === undefined ? {} : this.path(wipe));
-    this.last[layer.scene] = this.clock; this.changedAt = this.clock; this.changedBeat = this.beatNow || 0;
+    this.lastRole = ''; this.last[layer.scene] = this.clock; this.changedAt = this.clock; this.changedBeat = this.beatNow || 0;
     this.run = isPeople(layer.scene) ? Math.max(1, this.run + 1) : Math.min(-1, this.run - 1);
     this.recent.push(layer.scene); if (this.recent.length > 12) this.recent.shift();
     this.next = null;
@@ -177,11 +179,16 @@ export class Director {
     if (drop && drop.strength > 0.5) {
       this.dark = 0; this.darkUntil = 0; this.breath = 0;
       this.flash = Math.max(this.flash, 0.35 + 0.65 * drop.strength * I);
-      if (show.auto) { if (!this.next || this.next.role !== 'drop') this.plan('drop', show); const l = this.next.layer; if (!this.cut(l, drop.chorus ? { beats: 2, wipe: this.cross(l.scene, 'drop', true) } : {})) this.flash = 1; }
+      if (show.auto) {
+        // A drop with a long build behind it lands on one frame. One that simply arrives, the way it does in deep house, breaks over the room as a wave.
+        const told = sig.tension > 0.45 || (this.squeezed ?? 0) > 0.6, just = this.changedAt > 0 && stay < 3 && this.lastRole !== 'break';
+        if (just) { this.mixT = 1; this.from = null; } // the world has only just changed: this is its moment, not another one's
+        else { if (!this.next || this.next.role !== 'drop') this.plan('drop', show); const l = this.next.layer; if (!this.cut(l, drop.chorus ? { beats: 2, wipe: this.cross(l.scene, 'drop', true) } : told && !drop.late ? {} : { beats: 1, wipe: { type: [2, 9, 10, 2][Math.floor(this.R() * 4)], at: [0, this.room.floor ? -0.6 : 0, 0] } })) this.flash = 1; else this.lastRole = 'drop'; }
+      }
       this.burst = sig.beat; this.heat = 1;
       this.recolour(show, sig, key, true);
       this.shot = this.newShot(0.9 * I + 0.2); this.cam = { ...this.shot, z: this.shot.z - 0.9 };
-      this.note = drop.chorus ? 'Chorus: opening everything up' : 'The drop: new world, new colour, all at once';
+      this.note = drop.chorus ? 'Chorus: opening everything up' : drop.beats > 40 ? `The drop, after ${Math.round(drop.beats / (sig.barLen || 4))} bars without a floor` : 'The drop: new world, new colour, all at once';
     }
     for (const e of events) {
       if (e.type === 'gap' && this.clock - (this.calledAt ?? -99) > 2) { this.dark = 1; this.darkUntil = this.clock + (60 / bpm) * 3; this.note = 'Blackout: holding its breath'; }
@@ -190,7 +197,7 @@ export class Director {
         this.note = 'A new song: a new world'; if (show.auto && stay > 8 && !this.request) { this.next = null; this.request = { scene: null, when: 'bar', big: sig.energy > 0.6, beats: 4 }; } if (show.scheme === 'auto') this.repaint = true;
       }
       if (e.type === 'section' && !drop) { // the song turned a corner: turn with it
-        const long = stay > 12; if (e.up) { this.flash = Math.max(this.flash, 0.3 * I); this.shot = this.newShot(0.7 * I); if (show.auto && long && !this.request) this.request = { scene: null, when: 'beat', big: e.strength > 0.75 }; else if (show.scheme === 'auto') this.repaint = true; this.note = 'It lifts: moving on'; }
+        const long = stay > 12 && st !== 'break' && st !== 'build'; /* one world carries a breakdown all the way to its drop */ if (e.up) { this.flash = Math.max(this.flash, 0.3 * I); this.shot = this.newShot(0.7 * I); if (show.auto && long && !this.request) this.request = { scene: null, when: 'beat', big: e.strength > 0.75 }; else if (show.scheme === 'auto') this.repaint = true; this.note = 'It lifts: moving on'; }
         else { this.shot = this.newShot(0.4); if (show.auto && long && !this.request) this.request = { scene: null, when: 'bar', beats: 4 }; this.note = 'It settles: something quieter'; }
       }
       if (e.type === 'state' && e.state === 'break') {
@@ -209,7 +216,8 @@ export class Director {
       if (e.type === 'state' && e.state === 'silence') this.note = 'Quiet: embers';
       if (e.type === 'key' && show.scheme === 'auto') this.repaint = this.repaint || ['split', 'near', 'triad'].includes(this.mood);
     }
-    if (this.pendingBreak && newBeat && this.cut(this.pendingBreak, { beats: this.span('break', sig.energy, show.speed), wipe: this.cross(this.pendingBreak.scene, 'break') })) this.pendingBreak = null;
+    if (this.pendingBreak && newBeat && this.cut(this.pendingBreak, { beats: this.span('break', sig.energy, show.speed), wipe: this.cross(this.pendingBreak.scene, 'break') })) { this.pendingBreak = null; this.lastRole = 'break'; this.plan('drop', show); } // have the answer ready: some drops give no warning
+    this.squeezed = st === 'break' || st === 'build' ? Math.max(sig.tension, (this.squeezed ?? 0) * Math.exp(-dt / 3)) : 0;
 
     // ---- requests, from the remote or from the music ----
     if (this.request && !this.request.asked && stay < 7 && this.changedAt > 0) this.request = null; // it has only just changed
@@ -227,10 +235,11 @@ export class Director {
     if (show.auto && !this.request && newBar) {
       const line = Math.floor(sig.phraseBeat / (sig.barLen || 4) + 0.25); // bar within the phrase
       let limit = STAY[st] ?? 64; if (limit === 64) limit = clamp(Math.floor((lerp(38, 15, clamp(0.6 * sig.energy + 0.4 * this.ears.vigour)) * bpm) / 60 / 16) * 16, 16, 64); // a slow song has fewer beats in the same half minute, and a wild one less patience
+      if (this.ears.style === 'club' && (this.ears.vigour ?? 0.5) < 0.5) limit = Math.max(limit, st === 'drop' ? 48 : 64); // long hypnotic records: let it work on you
       limit *= lerp(1.6, 0.85, I); if (suits(this.layer.scene, this.ears) < 0.3) limit *= 0.5; // the music has changed its mind: do not sit in the wrong world
-      if (stay > limit - 8 && (!this.next || this.next.role !== role) && STAY[st] < 999) this.plan(role, show);
+      if (stay > limit - 8 && (!this.next || this.next.role !== role) && STAY[st] < 999 && st !== 'break') this.plan(role, show);
       if (stay >= limit - 2 && (line % 4 === 0 || stay > limit + 32) && STAY[st] < 999) {
-        if (!this.next) this.plan(role, show);
+        if (!this.next || this.next.role !== role) this.plan(role, show);
         if (this.cut(this.next.layer, { beats: Math.max(2, this.span(st, sig.energy, show.speed)), wipe: this.cross(this.next.layer.scene, st) })) {
           this.shot = this.newShot(0.4 + 0.5 * I);
           if (this.R() < 0.6) this.recolour(show, sig, key, false);
@@ -290,10 +299,10 @@ export class Director {
 
     const look = {
       layer: this.layer, from: this.from, mix: this.wipe === 0 || this.wipe === 5 ? smoothstep(0, 1, this.mixT) : this.mixT, wipe: this.wipe, wipeDir: this.wipeDir, wipeAt: this.wipeAt, mixBeats: this.mixBeats, palette: this.palette, hueShift: this.hue,
-      cam: { R, T: camT }, over: this.over, fold: this.fold,
+      cam: { R, T: camT }, over: this.over, fold: this.fold, trip: this.trip.update(sig, this.layer, show.trip, byId[this.layer.scene].trip ?? (isPeople(this.layer.scene) ? 0.22 : 1), dt, byId[this.layer.scene].oil),
       post: {
         trail: clamp(trail + 0.25 * T * show.trails, 0, 0.965), zoom: (0.0025 + 0.012 * T) * show.trails * 1.4, spin: this.accent.spin * show.trails * (1 + 2 * T),
-        exposure: lights * punchy * lerp(0.8, 1.12, I), saturation: lerp(1.25, 0.35, smoothstep(0.35, 0.95, T)) + (st === 'drop' ? 0.12 : 0), contrast: 0.3 + 0.2 * T,
+        exposure: lights * punchy * lerp(0.8, 1.12, I), saturation: lerp(1.25, lerp(0.35, 1.15, show.trip), smoothstep(0.35, 0.95, T)) + (st === 'drop' ? 0.12 : 0), contrast: 0.3 + 0.2 * T,
         bloom: show.glow * lerp(0.42, 0.75, smoothstep(0, 1, T + sig.dropFade(1.5))), streak: this.accent.streak, aberration: 0.18 + 0.9 * T * I + 1.6 * sig.dropFade(0.9) * I,
         glitch: this.glitch * I, ripple: (st === 'drop' || st === 'peak' ? 0.75 : 0.2) * I + sig.dropFade(1.2) * 1.5, grain: 0.25,
       },

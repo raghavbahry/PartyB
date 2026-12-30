@@ -78,10 +78,12 @@ Two small neural networks listen on the device itself. One hears beats and bar l
 | How tender or fierce it is | Slower changes and softer worlds, or the opposite |
 | Verse and chorus | The chorus opens everything up. The verse settles |
 | The key | Picks colours. Related keys get related colours |
-| A breakdown | Takes light away. Big slow figures, few colours |
-| A build | Drains the colour, pushes the camera in, doubles the motion |
+| A breakdown, even one that keeps its shakers | One enormous creature or one other planet carries it, all the way to the drop. The trip deepens |
+| A build, or just the bars before a drop is due | Everything is pulled inwards: the camera, the echoes, the pattern |
 | The silence before a drop | Goes black |
-| The drop | Changes world, palette and lens on one frame, then folds the picture on every beat |
+| The drop | Changes world, palette and lens on one frame, then folds the picture on every beat. If nothing announced it, it breaks over the room as a wave instead |
+
+**How it finds a drop.** Not by waiting for a loud kick on every beat, because plenty of records never have one. It learns what the bottom of the room feels like when a track is full: how much weight, how much punch, how much floor against how much tune. Then it asks two things: has that gone, and is it back? So it works on deep and Afro house, where the kick is soft and nothing warns you, and on UK club music, where the drop is two-step, half-time or jungle. While the floor is out it holds the tempo, counts in eights, and leans in as each likely place comes round.
 
 **Changes have a reason.** Every world knows what it starts and ends on. A ring of light collapses to a point and opens as a tunnel, silk is drawn across like a curtain, fire burns through the picture, glass shatters and falls. Dancers and worlds take turns.
 
@@ -95,7 +97,7 @@ With a slow wireless projector it plays early by exactly the delay you set. It e
 
 ![Every scene](docs/scenes.jpg)
 
-45 worlds, called reels on the phone. Under **Scenes**, **Choose the mix** lets you tap any of them out of the automatic mix, or take out a whole group. Whatever is out never comes up by itself.
+52 worlds, called reels on the phone. Under **Scenes**, three switches say who comes out: **Indian dancers**, **Erotic dancers**, **Creatures and worlds**. For finer control, **Choose the mix** lets you tap any reel out, or a whole group. Whatever is out never comes up by itself.
 
 Each has its own genes (cast, costume, fabric, material, species, twist and so on), and the director re-deals them all night along with palettes, cameras, trails and light along the walls.
 
@@ -105,13 +107,25 @@ Each has its own genes (cast, costume, fabric, material, species, twist and so o
 
 **Late show:** Chrome (solo pole), Twins (two poles), Halo (aerial hoop), Aerial (silks), Plumes (feather fans), Revue (kick line), Cabaret (chair), Heels, Fire, Masquerade
 
-**Figures:** The crew, Colossus, Visage, The hunt, Leviathan, Medusa
+**Creatures:** Leviathan (one giant snake), The nest (nine of them), Dragon, Kraken, Star whale, Garden planet, Moths, Watchers, Medusa, The hunt
+
+**Figures:** The crew, Colossus, Visage
 
 **Architecture:** Ricochet, Collapse, Kinetic wall, Cathedral, Hyperloop
 
 **Matter:** Swarm, Ink, Liquid metal, Growth, Storm, Singularity, Reliquary
 
 **Light:** Laser cage, Optic, Signal, Seismograph, Rose window
+
+### The creatures
+
+![Snakes, an octopus, a dragon, a whale and another planet, crossing three walls and a floor](docs/wild.jpg)
+
+They do not live on a wall, they live in the room. Each one follows a road that visits every surface you mapped, however small, and swings in front of some and deep behind others, so it crosses the corners without noticing them and leaves its reflection in the floor. The dragon chases its pearl from wall to wall. The octopus always has an arm on every surface and moves one on each beat. The wall of eyes follows a firefly round the room. Before a drop the snakes pull their knot tight. Every scale, sucker and wing is drawn, live, from formulas.
+
+### The trip
+
+Everything that is not a dancer is seen through it. Walls breathe and melt, whatever moves drags a rainbow behind it, colour slides over light like oil, the picture folds into its own reflection, and the dark fills with honeycombs, feathers with eyes in them, marbling and mandalas that never stop arriving. It comes on slowly, deepens when the floor drops out of the music, and breaks over you at the drop. The **Trip** slider on the phone goes from sober to gone. Dancers get about a fifth of it, so you can always see them. It drifts and never flashes.
 
 ### The dancers
 
@@ -137,21 +151,21 @@ Flashing light can trigger seizures in some people. **Guest-safe flashing** is o
 ## For developers
 
 ```
-npm test               unit tests: music in 11 styles, geometry, 13 uneven rooms, physics, dancers, camera scan, director, server
+npm test               unit tests: music in 11 styles, drops nobody announces, geometry, 13 uneven rooms, physics, dancers, camera scan, director, server
 npm run test:browser   the whole product in Chrome (needs playwright and peer)
 npm run build          refresh sw.js after changing any file
 ```
 
 ```
-js/audio/   nets.js (the two networks), meter.js (beats into tempo and bars), palate.js (what kind of music), brain.js (key, sections, build, drop), input.js, demo.js (the track)
+js/audio/   nets.js (the two networks), meter.js (beats into tempo and bars), palate.js (what kind of music), arc.js (where the floor is: breakdown and drop), brain.js (key, sections, build), input.js, demo.js (the track)
 nets/       the networks' weights, ready to load (about 5 MB)
 js/map/     geometry.js (corners to 3D room), sight.js (what the crowd can really see), physics.js (what bounces off it), scan.js (camera calibration)
 js/render/  engine.js (frame, trails, bloom, warp), gl.js, lib.glsl.js
 js/people/  the dancers: rig, motion, flow, cloth, hair, wardrobe, styles, sets, skin and light
-js/scenes/  the 45 worlds
+js/scenes/  the 52 worlds; flesh.js grows the creatures and plans their way through the room
 people/     bodies, textures and movement, ready to load (about 8 MB)
 tools/people/  how those files were made
-js/show/    director.js, sense.js (what goes with what), signal.js (sound to light), palette.js, state.js
+js/show/    director.js, sense.js (what goes with what), trip.js (how far gone the room is), signal.js (sound to light), palette.js, state.js
 js/core/    link.js (phone to stage), math.js
 ```
 

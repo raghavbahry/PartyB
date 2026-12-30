@@ -13,6 +13,7 @@ const demo = renderDemo({ sampleRate: 44100, bpm: 132, arrangement: [['groove', 
 let eng; window.DBG = true;
 import { pack, image } from '../js/people/load.js';
 import { still } from '../js/people/acts.js';
+import { DOSES, Trip } from '../js/show/trip.js';
 /** People arrive over the network: wait for them, and for their shaders. */
 window.people = async (eng, scene) => { const s = byId[scene]; if (!s.company) return; const { Company } = await import("../js/people/draw.js"); const { HEAD } = await import("../js/render/lib.glsl.js"); const co = (eng.library.company ||= new Company(eng.gpu, HEAD)); for (const p of co.all) { p.finish(); if (p.failed) window.fail = p.log; } const { packs, images } = s.company(); await Promise.all([...packs.map((p) => pack(p).promise), ...images.map((p) => image(p).promise)]); };
 window.ids = SCENES.map(s => s.id); window.eng = () => eng;
@@ -20,17 +21,17 @@ window.ids = SCENES.map(s => s.id); window.eng = () => eng;
 window.pull = async () => { const x = eng.gpu.gl.getExtension('WEBGL_lose_context'); const wait = (ev) => new Promise((r) => canvas.addEventListener(ev, r, { once: true })); const a = wait('webglcontextlost'); x.loseContext(); await a; await new Promise((r) => setTimeout(r, 100)); const b = wait('webglcontextrestored'); x.restoreContext(); await b; await new Promise((r) => setTimeout(r, 50)); };
 window.room = (w, h, surfaces, opts) => { canvas.width = w; canvas.height = h; eng ||= new Engine(canvas); window.crowd = !!opts?.crowd; eng.setRoom(surfaces ? surfaces.map((c, i) => makeSurface(c.corners || c, { id: 's' + i, ...(c.extra || {}) })) : [makeSurface([[0,0],[1,0],[1,1],[0,1]], { id: 'main' })], opts); return { eye: eng.room.eye, focal: eng.room.focal }; };
 /** Listen to the track up to `t`, warming the simulation with real frames, then hold the last frame. */
-window.shot = async (job) => { window.job = job; still.pose = job.pose || null; still.yaw = job.yaw || 0; const { scene, t = 12, frames = 2, dt = 1 / 30, genes, seed = 0.42, scheme = 'fireice', q = 1, over = [0, 0, 0, 0], post = {}, cam, trail = 0, pre = 0, from, mix = 1, wipe = 0, wipeDir, wipeAt } = job;
+window.shot = async (job) => { window.job = job; still.pose = job.pose || null; still.yaw = job.yaw || 0; const { scene, t = 12, frames = 2, dt = 1 / 30, genes, seed = 0.42, scheme = 'fireice', q = 1, over = [0, 0, 0, 0], post = {}, cam, trail = 0, trip = 0, dose, pre = 0, from, mix = 1, wipe = 0, wipeDir, wipeAt } = job;
   const g = new Float32Array(16); const R = rng(Math.floor(seed * 1e5)); for (let i = 0; i < 16; i++) g[i] = R(); if (genes) for (const k in genes) g[k] = genes[k];
-  const p = eng.program(byId[scene]); p.finish(); if (p.failed) return { error: p.log };
+  const p = eng.program(byId[scene]); p.finish(); if (p.failed) return { error: p.log }; if (byId[scene].skin) { const k = eng.skin(byId[scene]); k.finish(); if (k.failed) return { error: k.log }; }
   if (window.people) await window.people(eng, scene);
   eng.q = q; const brain = new Brain(44100), sig = new Signal(); let i = 0; const x = demo.samples;
   const hear = (to) => { const ev = []; while ((i + HOP) / 44100 <= to) { brain.process(x.subarray(i, i + HOP), (i + HOP) / 44100); i += HOP; ev.push(...brain.drain()); } return ev; };
   const pal = makePalette(scheme, { seed });
   const look = { palette: pal, layer: { key: scene + seed, scene, seed, genes: g }, mix, wipe, wipeDir, wipeAt, from: from ? { key: from + 'f', scene: from, seed: 0.3, genes: Float32Array.from({ length: 16 }, (_, i) => (i * 0.37 + 0.1) % 1) } : null, cam: cam || { R: m3.id(), T: [0, 0, 0] }, over, post: { trail, zoom: 0, spin: 0, exposure: 1, saturation: 1.25, contrast: 0.35, bloom: 0.35, streak: 0, aberration: 0.3, glitch: 0, ripple: 0, grain: 0, ...post }, master: 1, flash: 0, strobe: 1, gamma: 2.2, crowd: window.crowd };
   const t0 = t - frames * dt; for (let s = 0; s < t0; s += 1 / 30) { sig.update(brain, s, 1 / 30, { events: hear(s) }); if (s > t0 - pre) { eng.frame++; eng.drawLayer(look.layer, 'A', sig, {}, true); } }
-  const T = performance.now();
-  for (let f = 1; f <= frames; f++) { const s = t0 + f * dt; sig.update(brain, s, dt, { events: hear(s) }); eng.render(sig, look); }
+  const T = performance.now(); const gone = trip ? new Trip() : null; if (gone) { const at = (d) => gone.update(sig, look.layer, trip, byId[scene].trip ?? (byId[scene].company ? 0.22 : 1), d, byId[scene].oil); at(0); if (dose !== undefined) gone.dose = DOSES.find((d) => d.id === dose); for (let k = 0; k < 200; k++) at(0.05); }
+  for (let f = 1; f <= frames; f++) { const s = t0 + f * dt; sig.update(brain, s, dt, { events: hear(s) }); if (gone) look.trip = gone.update(sig, look.layer, trip, byId[scene].trip ?? (byId[scene].company ? 0.22 : 1), dt, byId[scene].oil); eng.render(sig, look); }
   eng.gpu.gl.finish();
   const gl = eng.gpu.gl; const err = gl.getError();
   const px = new Uint8Array(canvas.width * canvas.height * 4); eng.render(Object.assign(Object.create(sig), { dt: 1e-4, kickHit: 0, dropHit: 0 }), look); gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
@@ -65,7 +66,7 @@ function tickRun(draw) {
   return look;
 }
 /** For films: call a scene at a chosen moment, in a chosen light. */
-window.cue = ({ scene, scheme, seed, genes, show = {} }) => { const r = run; Object.assign(r.show, show); if (scheme) r.show.scheme = scheme; if (scene) { r.dir.command('scene', { id: scene, now: true }); if (seed !== undefined || genes) { const l = r.dir.makeLayer(scene); if (seed !== undefined) l.seed = seed; if (genes) for (const k in genes) { l.genes[k] = genes[k]; if (l.goal) l.goal[k] = genes[k]; } r.dir.request.layer = l; } } };
+window.cue = ({ scene, scheme, seed, genes, beats, show = {} }) => { const r = run; Object.assign(r.show, show); if (scheme) r.show.scheme = scheme; if (scene) { r.dir.command('scene', { id: scene, now: !beats }); if (beats) r.dir.request.beats = beats; if (seed !== undefined || genes) { const l = r.dir.makeLayer(scene); if (seed !== undefined) l.seed = seed; if (genes) for (const k in genes) { l.genes[k] = genes[k]; if (l.goal) l.goal[k] = genes[k]; } r.dir.request.layer = l; } } };
 window.plan = () => run.tr.plan.sections.map((x) => [x.name, x.start]);
 window.advance = (n, grab) => {
   let look; const out = [];

@@ -17,6 +17,7 @@ import { clamp, fract, lerp, mod, smoothstep } from '../core/math.js';
 import { FFTPlan } from './fft.js';
 import { Meter } from './meter.js';
 import { Palate } from './palate.js';
+import { Arc } from './arc.js';
 
 export const HOP = 512;
 const FFT = 2048;
@@ -115,7 +116,7 @@ export class Brain {
     this.chroma = new Float32Array(12); this.key = 9; this.major = false; this.keyConf = 0;
     this.verify = null;
     this.gapArmed = true;
-    this.meter = new Meter(); this.heardAt = -99; this.barLen = 4; this.palate = new Palate(); this.turned = -99; this.meter.onjump = (now, was) => { const r = now / was; if (![0.5, 2 / 3, 0.75, 4 / 3, 1.5, 2].some((k) => Math.abs(r / k - 1) < 0.04)) this.turned = this.time; }; // counting the same beat in halves or thirds is not a new tempo
+    this.arc = new Arc(r); this.meter = new Meter(); this.heardAt = -99; this.barLen = 4; this.palate = new Palate(); this.turned = -99; this.meter.onjump = (now, was) => { const r = now / was; if (![0.5, 2 / 3, 0.75, 4 / 3, 1.5, 2].some((k) => Math.abs(r / k - 1) < 0.04)) this.turned = this.time; }; // counting the same beat in halves or thirds is not a new tempo
     this.log = []; this.lastRise = -999; this.calm = 0; this.tones = []; this.usual = undefined; this.sum = { l: 0, lo: 0, hi: 0, d: 0, n: 0 }; this.level = 0.5; this.drive = 0.5; this.driven = true; this.changedBeat = -99; this.lift = 0;
     this.events = [];
     this.wave = new Float32Array(512);
@@ -130,7 +131,7 @@ export class Brain {
   taste(tags) { if (this.quiet > 1) return; this.palate.add(tags, this); if (this.palate.fresh) this.#newSong(); }
   /** Nothing learnt from the last song holds for this one: whether it is built on a kick, what its verse sounds like, how far through a build it was. */
   #newSong() {
-    this.songAt = this.time; this.drive = this.kickPresence; this.driven = this.kickPresence > 0.5; this.log = []; this.tones = []; this.usual = undefined; this.calm = 0; this.lastRise = this.beatPos; if (this.state === 'break' || this.state === 'build') this.#set('groove'); this.emit('song');
+    this.songAt = this.time; this.arc.song(this.beatPos); this.driven = this.arc.floored; this.log = []; this.tones = []; this.usual = undefined; this.calm = 0; this.lastRise = this.beatPos; if (this.state === 'break' || this.state === 'build') this.#set('groove'); this.emit('song');
   }
   get style() { return this.palate.style; }
   /** True while the networks are at work and have found a pulse. */
@@ -479,7 +480,6 @@ export class Brain {
   #sections(idx) {
     const S = this.sum, db = (x) => 10 * Math.log10(x / Math.max(1, S.n) + 1e-10), L = this.log; if (S.n < 4) return;
     { const T = this.tone, v = Array.from(T, db), m = v.reduce((a, b) => a + b) / 20; (this.tones ||= []).push(v.map((x) => x - m)); T.fill(0); if (this.tones.length > 24) this.tones.shift(); } L.push([db(S.l), db(S.lo), db(S.hi), S.d / S.n]); this.sum = { l: 0, lo: 0, hi: 0, d: 0, n: 0 }; if (L.length > 160) L.shift();
-    { const club = this.palate.club, falling = this.kickPresence < this.drive; this.drive = lerp(this.drive, this.kickPresence, falling ? (club ? 0.007 : 0.035) : 0.05); this.driven = this.drive > (this.driven ? (club ? 0.22 : 0.4) : 0.55); } // a club track may lose its kick for a minute; a ballad never had one
     const n = L.length, mean = (a, b, k) => { let s = 0; for (let i = Math.max(0, a); i < b; i++) s += L[i][k]; return s / Math.max(1, b - Math.max(0, a)); }; if (n < 10) return;
     const loud = L.map((x) => x[0]).sort((a, b) => a - b), lo = loud[Math.floor(n * 0.1)], hi = loud[Math.floor(n * 0.92)]; this.level = lerp(this.level, clamp((mean(n - 4, n, 0) - lo) / Math.max(5, hi - lo)), 0.4);
     const since = idx - this.changedBeat, line = mod(idx - this.phraseOrigin, this.barLen * 4) <= 1, bar1 = mod(idx - this.barOffset, this.barLen) <= 1, now = line ? 1 : 2, from = n - now - this.barLen * 2, d = [0, 1, 2].map((k) => mean(n - now, n, k) - mean(from, n - now, k)), bz = mean(n - now, n, 3) / (mean(from, n - now, 3) + 1e-3);
@@ -493,7 +493,7 @@ export class Brain {
   /** Songs that are not built on a kick drum move through the same moods as the ones that are. */
   #chapter(up, how) {
     if (this.state === 'silence' || (this.driven && (this.state === 'break' || this.state === 'build'))) return;
-    if (up) { const s = clamp(0.4 + 0.22 * how); if (this.driven && this.palate.club) return; const far = this.beatPos - (this.lastRise ?? -999); if (how > 0.95 && far > this.barLen * 11) { this.lastRise = this.beatPos; this.emit('drop', { strength: s, beats: 0, small: s < 0.5, chorus: true }); this.#set('drop'); } else if (this.level > 0.55 && this.state === 'groove') this.#set('peak'); } else if (!this.driven) this.#set('groove'); // with a kick drum running, only its absence is a breakdown
+    if (up) { const s = clamp(0.4 + 0.22 * how); if (this.driven && this.palate.club) return; const far = this.beatPos - (this.lastRise ?? -999); if (how > 0.95 && far > this.barLen * 11) { this.lastRise = this.beatPos; { const k = this.arc.hollow || !this.arc.full ? Math.min(s, 0.55) : s; this.emit('drop', { strength: k, beats: 0, small: k < 0.5, chorus: true }); }; this.#set('drop'); } else if (this.level > 0.55 && this.state === 'groove') this.#set('peak'); } else if (!this.driven) this.#set('groove'); // with a kick drum running, only its absence is a breakdown
   }
 
   #tonality() {
@@ -551,7 +551,7 @@ export class Brain {
     const kick = this.kickJust; this.kickJust = false;
 
     // Overall energy: loudness, low end and how busy the top is.
-    const target = this.driven ? clamp(0.45 * this.loud + 0.35 * clamp(1.3 - sinceKick / 3) + 0.2 * (this.env.high * 0.5 + this.env.air * 0.5)) : clamp(0.16 + 0.34 * this.level + 0.24 * this.loud + 0.16 * clamp(this.hits.snare + this.hits.hat) + 0.24 * clamp(this.palate.vigour));
+    const target = this.driven ? clamp(0.45 * this.loud + 0.35 * Math.max(clamp(1.3 - sinceKick / 3) * (this.arc.hollow ? 0.3 : 1), clamp(this.arc.body)) + 0.2 * (this.env.high * 0.5 + this.env.air * 0.5)) : clamp(0.16 + 0.34 * this.level + 0.24 * this.loud + 0.16 * clamp(this.hits.snare + this.hits.hat) + 0.24 * clamp(this.palate.vigour));
     this.energy = lerp(this.energy, this.quiet > 2 ? 0 : target, 1 - Math.exp(-dt / 1.1));
 
     const slow = 1 - Math.exp(-dt / 1.5);
@@ -562,20 +562,32 @@ export class Brain {
 
     if (this.quiet > 3) { this.#set('silence'); this.tension = lerp(this.tension, 0, slow); return; }
     if (this.state === 'silence') { this.#set(kick ? 'groove' : 'intro'); this.log.length = 0; }
+    // Where the floor is. Everything below follows from this.
+    const A = this.arc, was = this.driven, ev = A.hear({ time: this.time, beat: this.beatPos, bpm: this.bpm, origin: this.barOffset, bar: this.barLen, low: this.raw.sub ** 2 + this.raw.kick ** 2, sub: this.raw.sub ** 2, tune: this.raw.lowmid ** 2 + this.raw.mid ** 2, total: this.total ** 2, punch: this.flux.low, kicks: this.kickPresence, kick: this.time - this.last.kick < 0.03, club: this.palate.club, quiet: this.quiet > 1 });
+    this.driven = A.floored; this.drive = A.body; this.meter.float(A.hollow && A.floored);
+    if (ev?.type === 'leave') { this.breakFrom = ev.from; this.build = { hi0: this.trend.hi, cen0: this.trend.cen, loud0: this.trend.loud }; this.#set('break'); }
+    if (ev?.type === 'settle' && (this.state === 'break' || this.state === 'build' || this.state === 'intro')) this.#set('groove');
+    if (ev?.type === 'fake') { this.emit('fakeout'); if (ev.from) this.breakFrom = ev.from; if (was || this.driven) this.#set('break'); else this.#set('groove'); }
+    if (ev?.type === 'land') {
+      const long = ev.beats, known = this.time - (this.songAt ?? 0) > 5, strength = clamp((long < 6 ? 0.2 : 0.3) + 0.3 * smoothstep(6, 40, long) + 0.28 * this.tension + 0.14 * smoothstep(3, 14, ev.jump)) * (known ? 1 : 0.6);
+      if (!ev.on && !ev.late && long > 14 && this.following && !this.manualUntil) { this.meter.strike(this.time - 0.012); this.beatPos = this.meter.beatAt(this.time); this.beatIndex = Math.floor(this.beatPos); ev.on = true; } // the clock wandered while there was nothing to hold on to
+      if (this.barOffsetManual !== true && ev.on) {
+        // Drops land on the one. Use it to fix the bar and the phrase.
+        const beat = Math.round(this.beatPos); this.phraseOrigin = beat;
+        this.barOffset = mod(beat, this.barLen); if (this.following && !this.meter.locked) this.meter.one = this.barOffset;
+        this.barScore.fill(0); this.barScore[this.barOffset] = 4;
+      }
+      this.lastRise = this.beatPos; this.changedBeat = Math.round(this.beatPos); this.emit('drop', { strength, beats: long, small: strength < 0.5, late: ev.late || 0, dip: long < 10 }); this.#set('drop');
+    }
+
     if (!this.driven) {
-      // no kick to wait for: the song's own rise and fall is the story
-      const age = this.beatPos - this.stateBeat; this.verify = null; this.breakFrom = this.time;
-      if (this.state === 'break' || this.state === 'build') this.#set('groove'); if (this.state === 'intro' && age > this.barLen * 4) this.#set('groove');
+      // no floor to wait for: the song's own rise and fall is the story
+      const age = this.beatPos - this.stateBeat; this.breakFrom = this.time;
+      if (this.state === 'break' || this.state === 'build') this.#set('groove'); if (this.state === 'intro' && age > this.barLen * 2) this.#set('groove');
       if (this.state === 'drop' && age > this.barLen * 4) this.#set(this.level > 0.5 ? 'peak' : 'groove'); if (this.state === 'peak' && (age > this.barLen * 24 || this.level < 0.35)) this.#set('groove');
       const swell = clamp((this.trend.loud - (this.swell ?? this.trend.loud)) * 3); this.swell = lerp(this.swell ?? this.trend.loud, this.trend.loud, 1 - Math.exp(-dt / 9)); this.tension = lerp(this.tension, swell * 0.55, 1 - Math.exp(-dt / 1.2)); this.gapArmed = true; return;
     }
-
-    const hollow = this.state === 'break' || this.state === 'build' || this.state === 'intro';
-    if (!hollow && sinceKick > 3.4 && this.time - this.stateTime > 1) {
-      this.breakFrom = this.last.kick;
-      this.build = { hi0: this.trend.hi, cen0: this.trend.cen, loud0: this.trend.loud };
-      this.#set('break');
-    }
+    if (this.state === 'intro' && !A.hollow) this.#set('groove');
 
     if (this.state === 'break' || this.state === 'build') {
       const beats = (this.time - this.breakFrom) / T;
@@ -583,49 +595,23 @@ export class Brain {
       this.build.cen0 = Math.min(this.build.cen0, this.trend.cen);
       this.build.loud0 = Math.min(this.build.loud0, this.trend.loud);
       const roll = this.snareTimes.filter((t) => this.time - t < 4 * T).length / 4; // hits per beat
-      const raw =
-        0.42 * smoothstep(0.7, 3.2, roll) +
+      // Some records tell you a drop is coming. The ones that do not still count in eights.
+      const due = A.due(this.beatPos, this.barLen), told =
+        0.42 * smoothstep(0.7, 3.2, roll) * smoothstep(0.02, 0.2, this.trend.hi - this.build.hi0 + 0.06) +
         0.3 * smoothstep(0.03, 0.3, this.trend.hi - this.build.hi0) +
         0.22 * smoothstep(0.02, 0.14, this.trend.cen - this.build.cen0) +
         0.18 * smoothstep(0.03, 0.3, this.trend.loud - this.build.loud0) +
         0.12 * smoothstep(4, 40, beats);
+      const raw = Math.max(told, told * 0.6 + 0.62 * due.odds * smoothstep(9, 1, due.beats)); this.due = due.beats;
       this.tension = lerp(this.tension, clamp(raw), 1 - Math.exp(-dt / 0.9));
       if (this.state === 'break' && this.tension > 0.42 && beats > 6) this.#set('build');
       else if (this.state === 'build' && this.tension < 0.2) this.#set('break');
 
       // The held breath before a drop: everything cuts out for a moment.
-      if (this.state === 'build' && this.gapArmed && this.loudFast < this.trend.loud * 0.3) { this.gapArmed = false; this.emit('gap'); }
+      if ((this.state === 'build' || beats > 12) && this.gapArmed && this.loudFast < this.trend.loud * 0.3) { this.gapArmed = false; this.emit('gap'); }
     } else {
       this.tension = lerp(this.tension, 0, 1 - Math.exp(-dt / 0.5));
-      this.gapArmed = true;
-    }
-
-    if (hollow && kick) {
-      const beats = this.state === 'intro' ? 0 : (this.time - this.breakFrom) / T;
-      if (!this.verify) {
-        const from = this.state;
-        const strength = from === 'intro' ? 0.35 : clamp(0.3 + 0.35 * smoothstep(5, 28, beats) + 0.45 * this.tension);
-        this.verify = { until: this.time + 2.4 * T, from, kicks: 1, breakFrom: this.breakFrom };
-        if (this.barOffsetManual !== true) {
-          // Drops land on the one. Use it to fix the bar and the phrase.
-          const beat = Math.round(this.beatPos);
-          this.phraseOrigin = beat;
-          this.barOffset = mod(beat, this.barLen); if (this.following && !this.meter.locked) this.meter.one = this.barOffset;
-          this.barScore.fill(0); this.barScore[this.barOffset] = from === 'intro' ? 0.5 : 4;
-        }
-        this.emit('drop', { strength, beats, small: strength < 0.5 });
-        this.#set(from === 'intro' ? 'groove' : 'drop');
-      }
-    } else if (this.verify) {
-      if (kick) this.verify.kicks++;
-      if (this.verify.kicks >= 2) this.verify = null;
-      else if (this.time > this.verify.until) {
-        // One stray thump in a breakdown. Go back to where we were.
-        this.breakFrom = this.verify.breakFrom;
-        this.#set(this.verify.from === 'intro' ? 'break' : this.verify.from);
-        this.emit('fakeout');
-        this.verify = null;
-      }
+      this.gapArmed = true; this.due = 99;
     }
 
     if (this.state === 'drop' && this.beatPos - this.stateBeat > this.barLen * 8) this.#set('peak');

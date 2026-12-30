@@ -96,7 +96,7 @@ const synced = []; const add = (host, ...els) => { host.append(...els); synced.p
 function choice(host, options, value, onpick) { host.replaceChildren(...options.map(([id, label, extra]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(id === value), onclick: () => { buzz(); onpick(id); } }, extra || '', label))); }
 
 add($('live-sliders'),
-  slider({ label: 'Intensity', path: 'intensity' }), slider({ label: 'Speed', path: 'speed', min: 0.2, max: 2.5, show: (v) => `${v.toFixed(2)}×` }), slider({ label: 'Trails', path: 'trails' }),
+  slider({ label: 'Trip', path: 'trip', show: (v) => (v < 0.05 ? 'Sober' : v < 0.4 ? 'Coming on' : v < 0.75 ? 'Tripping' : v < 0.95 ? 'Deep' : 'Gone') }), slider({ label: 'Intensity', path: 'intensity' }), slider({ label: 'Speed', path: 'speed', min: 0.2, max: 2.5, show: (v) => `${v.toFixed(2)}×` }), slider({ label: 'Trails', path: 'trails' }),
   slider({ label: 'Glow', path: 'glow' }), slider({ label: 'Light along the walls', path: 'outline' }), slider({ label: 'Brightness', path: 'master' }));
 add($('sync'), slider({ label: 'Delay', path: 'audio.latency', min: 0, max: 800, step: 5, show: (v) => `${v} ms` }));
 add($('sound-sliders'), slider({ label: 'Beat sensitivity', path: 'audio.sensitivity', min: 0.4, max: 2.5, show: (v) => `${v.toFixed(2)}×` }));
@@ -125,17 +125,25 @@ function renderSchemes() {
 
 // ---- scenes --------------------------------------------------------------------------------------
 let picking = false; // false: a tap plays the reel. true: a tap puts it in or takes it out of the automatic mix
-const LEAST = 3, everyone = SCENES.map((s) => s.id), dancers = GROUPS.slice(0, 3).flatMap((g) => g.ids), worlds = everyone.filter((id) => !dancers.includes(id));
+const LEAST = 3, everyone = SCENES.map((s) => s.id), indian = GROUPS[0].ids, erotic = [...GROUPS[1].ids, ...GROUPS[2].ids], dancers = [...indian, ...erotic, 'crew'], worlds = everyone.filter((id) => !dancers.includes(id));
+/** Who may come out tonight. Each is a switch of its own. */
+const cast = [['Indian dancers', indian], ['Erotic dancers', erotic], ['Creatures and worlds', worlds]];
+function bring(ids) {
+  const off = show.off, on = ids.some((id) => !off.includes(id)); let next = on ? [...off, ...ids] : off.filter((id) => !ids.includes(id));
+  if (ids !== worlds) next = [...indian, ...erotic].some((id) => !next.includes(id)) ? (on ? next : next.filter((id) => id !== 'crew')) : [...next, 'crew']; // the street crew goes home with the last of them
+  leaveOut(next);
+}
 /** Change who is in the mix. Never fewer than three, so the show always has somewhere to go. */
 function leaveOut(ids) {
   const off = [...new Set(ids)]; if (everyone.length - off.length < LEAST) { toast(`Keep at least ${LEAST}, so the show has somewhere to go.`); return; }
   buzz(); set('off', off); renderScenes();
 }
-const mixSets = [['Everything', []], ['Dancers only', worlds], ['No dancers', dancers]];
+const mixSets = [['Everything', []], ['No dancers', dancers]];
 function renderScenes() {
   const off = show.off, inside = everyone.length - off.length;
   choice($('scene-mode'), [[false, 'Play a reel now'], [true, 'Choose the mix']], picking, (v) => { picking = v; renderScenes(); });
   $('taste').replaceChildren(...TASTES.map(([id, label]) => h('button', { className: 'chip plain', type: 'button', role: 'radio', 'aria-checked': String(show.taste === id), onclick: () => { buzz(); set('taste', id); renderScenes(); } }, label)));
+  $('cast').replaceChildren(...cast.map(([label, ids]) => { const n = ids.filter((id) => !off.includes(id)).length; return h('button', { className: 'chip plain cast', type: 'button', role: 'switch', 'aria-checked': String(n > 0), onclick: () => bring(ids) }, h('i', { className: 'lamp' }), h('b', {}, label), h('small', {}, n === 0 ? 'Out' : n === ids.length ? 'In' : `${n} of ${ids.length}`)); }));
   $('mix').hidden = !picking; $('shape').hidden = picking;
   $('mix-count').replaceChildren(h('b', {}, String(inside)), ` of ${everyone.length} in the automatic mix`);
   $('mix-sets').replaceChildren(...mixSets.map(([label, out]) => h('button', { className: 'chip plain', type: 'button', 'aria-pressed': String(out.length === off.length && out.every((id) => off.includes(id))), onclick: () => leaveOut(out) }, label)));

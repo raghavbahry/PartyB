@@ -13,6 +13,7 @@ export const defaults = () => ({
   intensity: 0.8,      // how far it is allowed to go
   speed: 1,
   trails: 0.5,
+  trip: 0.85,          // how far gone the room is
   glow: 0.6,
   scheme: 'auto',
   routing: 'world',    // world | mirror | solo
@@ -64,7 +65,7 @@ export function sanitise(x) {
   return {
     version: VERSION,
     auto: x.auto !== false,
-    intensity: num(x.intensity, 0, 1, d.intensity), speed: num(x.speed, 0.2, 2.5, 1), trails: num(x.trails, 0, 1, d.trails), glow: num(x.glow, 0, 1, d.glow),
+    intensity: num(x.intensity, 0, 1, d.intensity), speed: num(x.speed, 0.2, 2.5, 1), trails: num(x.trails, 0, 1, d.trails), trip: num(x.trip, 0, 1, d.trip), glow: num(x.glow, 0, 1, d.glow),
     scheme: pick(x.scheme, ['auto', ...SCHEMES.map((s) => s.id)], 'auto'), routing: pick(x.routing, ['world', 'mirror', 'solo'], 'world'),
     outline: num(x.outline, 0, 1, d.outline), safe: x.safe !== false, master: num(x.master, 0, 1, 1),
     off: ids(x.off), love: ids(x.love), taste: pick(x.taste, TASTES.map((t) => t[0]), 'auto'),

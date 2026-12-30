@@ -47,6 +47,13 @@ try {
     await phone.getByRole('slider', { name: 'Intensity' }).evaluate((e) => { e.value = 0.3; e.dispatchEvent(new Event('input', { bubbles: true })); }); await until(stage, () => umbra.show.intensity === 0.3);
     await phone.locator('.chip', { hasText: 'Gold leaf' }).click(); await until(stage, () => umbra.show.scheme === 'gold');
     await phone.locator('[data-cmd=drop]').click(); await until(stage, () => umbra.sig.dropAge < 4);
+    await phone.getByRole('slider', { name: 'Trip', exact: true }).evaluate((e) => { e.value = 1; e.dispatchEvent(new Event('input', { bubbles: true })); }); await until(stage, () => umbra.show.trip === 1);
+  });
+  await step('Indian and erotic dancers have a switch each', async () => {
+    const has = (id) => stage.evaluate((x) => !umbra.show.off.includes(x), id), sw = (name) => phone.getByRole('switch', { name: new RegExp(`^${name}`) }); await phone.locator('[data-tab=scenes]').click();
+    await sw('Indian dancers').click(); await until(stage, () => umbra.show.off.includes('kathak')); assert.ok(await has('chrome') && await has('dragon') && await has('crew'));
+    await sw('Erotic dancers').click(); await until(stage, () => umbra.show.off.includes('chrome') && umbra.show.off.includes('silk')); assert.ok(await has('dragon') && !(await has('crew')), 'no dancers left at all');
+    await sw('Indian dancers').click(); await until(stage, () => !umbra.show.off.includes('kathak')); assert.ok(!(await has('chrome'))); await sw('Erotic dancers').click(); await until(stage, () => umbra.show.off.length === 0); await phone.locator('[data-tab=live]').click();
   });
   await step('dragging a corner on the phone moves the wall, and it is remembered', async () => {
     await phone.locator('[data-tab=walls]').click(); const ed = phone.locator('#editor > svg'); await ed.waitFor(); const b = await ed.boundingBox();

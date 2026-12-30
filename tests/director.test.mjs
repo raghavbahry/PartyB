@@ -34,13 +34,12 @@ test('every value handed to the GPU stays finite for a whole track', () => {
 });
 
 test('the drop changes the world within two frames of the kick', () => {
-  const { frames } = perform();
-  for (const d of tr.drops) {
+  for (const trip of [0, 0.85]) for (const { frames } of [perform({ show: { ...defaults(), trip } })]) for (const d of tr.drops) {
     const before = frames.find((f) => f.t > d - 1.2), after = frames.find((f) => f.t > d + 0.07);
     assert.notEqual(before.scene, after.scene, `scene changes at ${d.toFixed(1)}`);
     assert.ok(after.flash > 0.4 && after.master > 0.9, 'light comes back with it');
     assert.ok(frames.filter((f) => f.t > d - 0.3 && f.t < d - 0.05).some((f) => f.master < 0.15), 'dark just before it');
-    assert.ok(before.sat < 0.85, `colour drained in the build (${before.sat.toFixed(2)})`);
+    if (!trip) assert.ok(before.sat < 0.85, `sober, colour drains in the build (${before.sat.toFixed(2)})`); else assert.ok(before.sat > 1, 'gone, it does not');
   }
 });
 

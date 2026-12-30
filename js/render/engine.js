@@ -9,13 +9,14 @@ import { Sight } from '../map/sight.js';
 import { GPU } from './gl.js';
 import { HEAD, MAIN } from './lib.glsl.js';
 import { SCENES, byId } from '../scenes/index.js';
+import { NONE } from '../show/trip.js';
 
 const BLOOM = 6;
 
 const COMBINE = `${HEAD}
 uniform sampler2D uA, uB2, uPrev;
 uniform vec2 uUseA, uUseB, uTexA;
-uniform float uMix, uWipe, uDecay, uZoom, uSpin, uSharp, uHasB, uOrder;
+uniform float uMany, uK60, uMix, uWipe, uDecay, uZoom, uSpin, uSharp, uHasB, uOrder;
 uniform float uSweep0; uniform vec4 uFront; // where a transition starts (or its direction) and how far it has to go
 uniform vec4 uOver;   // contour, grid, room light, shockwave
 uniform vec2 uLampP;
@@ -27,6 +28,35 @@ vec3 sharp(vec2 q){
   return clamp(c + (c - .25 * (n + s + r + l)) * uSharp, lo, hi);
 }
 uniform float uFold; // how many times the picture is folded round its centre; 0 for not at all
+uniform vec4 uTripA, uTripB, uTripC; // warp, echoes, oil, visions | which way the past drifts, which visions, swirl, melt | time, breath, fold, sides
+/** Turn a colour round the wheel without changing how bright it is. */
+vec3 turn(vec3 c, float a){ const vec3 k = vec3(.57735027); float s = sin(a), o = cos(a); return max(c * o + cross(k, c) * s + k * dot(k, c) * (1. - o), 0.); }
+/** A slow swell running through the room itself, so it is the same on both sides of a corner. */
+vec3 swell(vec3 p, float t){
+  vec3 a = vec3(sin(p.y * 2.3 + t) + .55 * sin(p.z * 3.9 - t * 1.3 + p.y * 4.7), sin(p.x * 1.9 - t * .8) + .55 * sin(p.z * 4.3 + p.x * 3.1 + t * 1.1), sin(p.x * 2.1 + t * .9) + .55 * sin(p.y * 3.7 - t * 1.2));
+  return a + .4 * vec3(sin(a.y * 2.2 + p.y * 7. - t * 1.7), sin(a.z * 2.4 + p.x * 6.3 + t * 1.5), sin(a.x * 2. + p.y * 5.1 + t)); }
+/** The whole wheel, leaning towards tonight's colours. */
+vec3 wheel(float x){ vec3 k = .5 + .5 * cos(TAU * (x + vec3(0., .33, .67))); return mix(k * k * 1.25, cyc(x) * 1.5, .45); }
+/** What people see in the dark: honeycombs, mandalas inside mandalas, feathers with eyes in them, marbling, ropes of scales. All of it runs out from the middle, for ever. */
+vec3 visions(vec2 p, int kind, float t){
+  float r = length(p) + .015, a = atan(p.y, p.x) / TAU, l = log(r); a += .05 * sin(l * 2.6 + t * .5) + uTripB.z * .045 * l; vec3 o = vec3(0.); float w;
+  if (kind == 0) { // honeycomb tunnel, every cell a well
+    vec2 q = vec2(a * 16., l * 2.55 * 1.1547 - t * .5), s = vec2(1., 1.7320508); q *= vec2(1., .8660254); vec2 h1 = mod(q, s) - s * .5, h2 = mod(q - s * .5, s) - s * .5, g = dot(h1, h1) < dot(h2, h2) ? h1 : h2, id = q - g; g = abs(g); float d = max(dot(g, vec2(.5, .8660254)), g.x); w = fwidth(d) + .006;
+    float hh = h21(floor(id * 4.) + 90.), n = fract(d * 5. - t * .6 + hh); o = wheel(d * 1.1 + hh * .35 + l * .25 - t * .1) * (.25 + .75 * smoothstep(.55, .0, abs(n - .5))) * smoothstep(.5, .44 - w, d); o += wheel(l * .4 + t * .1) * smoothstep(w * 1.5, 0., abs(d - .455)) * 1.3;
+  } else if (kind == 1) { // neon, repeating itself at every scale
+    vec2 u = vec2(cos(abs(fract(a * 6.) - .5) * 1.047 * 2.), sin(abs(fract(a * 6.) - .5) * 1.047 * 2.)) * (fract(l * .9 - t * .12) + .35) * .9, u0 = u;
+    for (int i = 0; i < 4; i++) { u = fract(u * 1.5) - .5; float d = length(u) * exp(-length(u0)); d = abs(sin(d * 8. + t * .8) / 8.); o += wheel(length(u0) * .7 + float(i) * .32 + t * .1 + l * .2) * pow(.0085 / (d + .0015), 1.15); }
+    o = min(o * .33, vec3(1.6));
+  } else if (kind == 2) { // feathers: each has an eye and the eye has a pupil
+    vec2 q = vec2(a * 14., l * 2.5 - t * .5); float row = floor(q.y); o = vec3(0.);
+    for (int i = 2; i >= 0; i--) { float y = row - float(i) + 1.; vec2 c = vec2(fract(q.x + .5 * mod(y, 2.)) - .5, (q.y - y) * .8); float d = length(c * vec2(1.05, 1.)), e = length((c - vec2(0., .13)) * vec2(1.25, 1.)); w = fwidth(d) + .008; float in_ = smoothstep(.62, .62 - w, d); if (q.y - y < -.75) continue;
+      float barb = .5 + .5 * sin(atan(c.x, c.y + .7) * 64.), k = y * .13 - t * .07; vec3 f = wheel(k + d * .9) * (.35 + .5 * barb) * smoothstep(.62, .3, d); f = mix(f, wheel(k + .42 + e) * 1.1, smoothstep(.25, .22, e)); f = mix(f, wheel(k + .72) * .9, smoothstep(.17, .15, e)); f = mix(f, vec3(.01), smoothstep(.095, .075, e)); f += vec3(1.) * smoothstep(.03, .01, length(c - vec2(.035, .165))) * .9; f += wheel(k + .2) * smoothstep(w * 2.5, 0., abs(d - .6)) * .9; o = mix(o, f, in_); }
+  } else if (kind == 3) { // marbling: ink combed through oil
+    vec3 q = vec3(p * 1.05 * (1. + .1 * sin(t * .3)), t * .11); float n1 = fbm3(q), n2 = fbm3(q * 1.2 + vec3(n1 * 2.2, 3.1, 1.7)), n = fbm3(q * .9 + vec3(n2 * 2.6, n1 * 2.2, 7.)); float b = n * 15. - t * .5 + l * .5, f = fract(b), g = fwidth(b) + .01, id = floor(b), rib = .5 + .5 * sin(b * 25.1); vec3 x = wheel(id * .29 + n2 * .5 + t * .05), y = wheel(id * .29 + .29 + n2 * .5 + t * .05); o = mix(x, y, pow(f, 5.)) * (.42 + .4 * pow(f, 1.4) + .16 * rib) ; o *= 1. - .75 * smoothstep(1. - g * 2.5 - .05, 1., f); o += (x + .15) * smoothstep(.16, .0, f) * .5;
+  } else { // two ropes of scales winding through each other
+    float s1 = a * 7. + l * 1.9 - t * .32, s2 = a * 7. - l * 1.9 + t * .22, f1 = abs(fract(s1) - .5), f2 = abs(fract(s2) - .5); bool top = fract(floor(s1) * .5 + floor(s2) * .5) < .5; float f = top ? f1 : f2, along = top ? s2 : s1, id = top ? floor(s1) : floor(s2) + 5.; if (f > .33) { f = top ? f2 : f1; along = top ? s1 : s2; id = top ? floor(s2) + 5. : floor(s1); }
+    vec2 c = vec2(f * 9., along * 7.); c.y += .5 * mod(floor(c.x), 2.); vec2 z = fract(c) - .5; o = wheel(id * .21 + along * .12 - t * .08) * (1. - pow(f / .33, 3.)) * (.25 + .85 * smoothstep(.55, .1, length(z * vec2(.9, 1.)))) * step(f, .33); }
+  return o * smoothstep(.02, .3, r); }
 vec2 uvOf(vec2 p){ vec2 d = p - uFO; return vec2(dot(d, uFU) / dot(uFU, uFU), dot(d, uFV) / dot(uFV, uFV)); }
 float inside(vec2 q){ return step(abs(q.x - .5), .5) * step(abs(q.y - .5), .5); }
 vec2 mir(vec2 q){ return 1. - abs(1. - mod(q, 2.)); } // past the edge, the picture carries on as its own reflection
@@ -56,7 +86,16 @@ vec3 leave(vec3 c, float k){
 void main(){
   setupView();
   vec2 q0 = vUV; if (uFold > .5) { vec2 d = P; float a = atan(d.y, d.x) + uBeat * .1, w = TAU / uFold; a = abs(mod(a, w) - .5 * w); q0 = uvOf(length(d) * vec2(cos(a), sin(a))); q0 = 1. - abs(1. - mod(q0, 2.)); }
-  vec3 c = uFold > .5 ? A(q0) : sharp(vUV);
+  // The wall breathes, sways and runs. Edges of the light stay put, so nothing slides off the plaster.
+  vec2 du = vec2(0.); float hold = 1.;
+  if (uTripA.x > .003) {
+    vec2 e = min(vUV, 1. - vUV) * uSize; hold = smoothstep(0., .16, min(e.x, e.y)); vec3 D = swell(WP * 1.15, uTripC.x * 1.5) * .03 + WP * (.5 - uTripC.y) * .035;
+    float run = uTripB.w > .01 ? pow(noise(vec3(WP.xz * 5.5, uTripC.x * .22)), 2.5) * uTripB.w : 0.; D.y += run * (.09 + .05 * sin(uTripC.x * .9 + WP.x * 2.)); D *= uTripA.x * hold;
+    du = vec2(dot(D, uU) / dot(uU, uU), dot(D, uV) / dot(uV, uV)); }
+  vec3 c = uFold > .5 ? A(mir(q0 + du)) : sharp(mir(vUV + du));
+  if (uTripC.z > .01) { // folded into its own reflection, turning slowly, laid over what is there
+    vec2 d = P; float r = length(d), a = atan(d.y, d.x) + uTripC.x * .12 * sign(uTripB.z + .01), w = TAU / uTripC.w; a = abs(mod(a, w) - .5 * w); vec2 f = (r * (1. - .06 * uTripC.y) + .04) * vec2(cos(a + uTripC.x * .05), sin(a + uTripC.x * .05));
+    vec2 uq = uvOf(f); vec3 k = A(mir(uq + du)); float own = uMany > .5 ? smoothstep(-.02, .14, min(min(uq.x, 1. - uq.x), min(uq.y, 1. - uq.y))) : 1.; c = mix(c, max(c * .35, k), uTripC.z * own); } // with several walls, only fold what this one really has
   if (uHasB > .5 && uWipe >= 6.) c = leave(c, uMix);
   else if (uHasB > .5) {
     // The change travels through the room itself, so it runs off one wall, across the
@@ -71,6 +110,13 @@ void main(){
     float rim = m * (1. - m) * 4.;
     c = mix(b, c, m) + mix(uPal[0], uPal[4], .5) * rim * (uWipe >= 1. && uWipe < 4. ? .55 : 0.);
   }
+  if (uTripA.z > .003) { // oil on light: colour slides across whatever is bright
+    float L = lum(c), pk = max(c.r, max(c.g, c.b)), z = dot(WP, vec3(.31, .43, .27)) + .12 * sin(WP.y * 5. + WP.x * 3. + uTripC.x); vec3 ir = .5 + .5 * cos(TAU * (vec3(0., .33, .67) + sqrt(L) * 1.5 + z * 1.4 + uTripC.x * .09 + uPhrase));
+    vec3 o = mix(ir, cyc(sqrt(L) * 1.4 + z * 1.3 + uTripC.x * .08 + uPhrase) * 1.35, .4) * pk; c = mix(c, o * (.85 + .5 * smoothstep(0., 1.2, pk)), min(uTripA.z, 1.) * .86 * smoothstep(.0, .22, pk) * (1. - .55 * smoothstep(1.4, 5., pk))); }
+  if (uTripA.w > .003) { // and the dark is not empty
+    float L = max(c.r, max(c.g, c.b)), r = length(P), wave = shock(r, 1.5, .22); vec3 v = L < 1.2 ? visions(P + du * uSize * 1.6, int(uTripB.y + .5), uTripC.x) : vec3(0.);
+    c += v * uTripA.w * (.16 + .13 * uPulse + .12 * uTension + .5 * wave) * exp(-L * 3.4) * smoothstep(4.2, .5, r); }
+  if (uTripA.z + uTripA.w > .003) { float l = lum(c); c = max(mix(vec3(l), c, 1. + .5 * min(1., uTripA.z + uTripA.w)), 0.); } // colours are louder in here
   // Overlays that belong to the architecture rather than to a scene.
   float d = edgeDist(), in_ = step(d, 0.);
   if (uOver.x > .001) {
@@ -89,9 +135,13 @@ void main(){
     c *= mix(1., .12 + 2.1 * l, uOver.z * .8); c += uOver.z * uPal[4] * l * .05;
   }
   if (uOver.w > .001) c += uOver.w * mix(uPal[1], uPal[4], .5) * (shock(length(P), 1.7, .022) * .55 + shock(length(P), 1.7, .14) * .12);
-  // Trails: the past, drifting and decaying.
-  vec2 z = (vUV - .5) * uSize; z = rot(uSpin) * z * (1. - uZoom); vec3 prev = textureLod(uPrev, z / uSize + .5, 0.).rgb;
-  c = max(c, prev * uDecay * step(max(abs(z.x / uSize.x), abs(z.y / uSize.y)), .5));
+  // Trails: the past, drifting and decaying. Far enough gone, it turns through the colours as it leaves.
+  vec2 z = (vUV - .5) * uSize; if (uTripA.y < .003) { z = rot(uSpin) * z * (1. - uZoom); vec3 prev = textureLod(uPrev, z / uSize + .5, 0.).rgb; c = max(c, prev * uDecay * step(max(abs(z.x / uSize.x), abs(z.y / uSize.y)), .5)); }
+  else {
+    vec2 p = P; float fr = uTripC.x * 2.; p = rot(.0042 * uTripB.z * uK60 + uSpin) * p * (1. - (.0052 * uTripB.x + .4 * uZoom * 0.) * uK60); vec3 D = swell(WP * 2.1 + 3., fr) * .0011 * uK60 * uTripA.y; vec2 q = uvOf(p) + vec2(dot(D, uU) / dot(uU, uU), dot(D, uV) / dot(uV, uV)); q.y -= .0014 * uTripB.w * uK60;
+    vec3 prev = turn(textureLod(uPrev, clamp(q, 0., 1.), 0.).rgb, .034 * uK60 * uTripA.y) * uDecay; vec2 qe = (.5 - abs(q - .5)) * uSize; prev *= smoothstep(.0, .075, min(qe.x, qe.y)); prev = max(prev - .0016 * uK60, 0.); // the light along the walls stays on the walls
+    float a = lum(prev) * .74, b = lum(c); c = mix(c, max(prev, c * .6), smoothstep(-.02, .1, (a - b) / (a + b + .02)));
+  }
   outColor = vec4(min(max(c, 0.), vec3(48.)), 1.);
   if (any(isnan(c)) || any(isinf(c))) outColor = vec4(0., 0., 0., 1.);
 }`;
@@ -195,7 +245,7 @@ export class Engine {
 
   init() {
     const g = this.gpu;
-    this.library = {}; this.scenePrograms = new Map(); this.stores = new Map(); this.surf = new Map();
+    this.library = {}; this.warmed = null; this.scenePrograms = new Map(); this.stores = new Map(); this.surf = new Map();
     this.pCombine = g.program(COMBINE, undefined, 'combine');
     this.pSettle = g.program(SETTLE, undefined, 'settle');
     this.pDown = g.program(DOWN, undefined, 'bloom down');
@@ -224,15 +274,17 @@ export class Engine {
     if (!p) { p = this.gpu.program(HEAD + scene.glsl + MAIN, undefined, key); this.scenePrograms.set(key, p); }
     return p;
   }
-  ready(id) { const s = byId[id]; return !!s && (!s.loaded || s.loaded()) && this.program(s).ready(); }
+  ready(id) { const s = byId[id]; return !!s && (!s.loaded || s.loaded()) && this.program(s).ready() && (!s.skin || this.skin(s).ready()); }
+  skin(s) { return s.skin({ gpu: this.gpu, library: this.library, head: HEAD }); }
   /** Scenes this machine cannot run are quietly left out of the show. */
-  broken(id) { return !!this.condemned?.has(id) || !!this.scenePrograms.get(byId[id]?.shader || id)?.failed; }
+  broken(id) { return !!this.condemned?.has(id) || (this.warmed?.has(id) && this.skin(byId[id]).failed) || !!this.scenePrograms.get(byId[id]?.shader || id)?.failed; }
   condemn(id) { (this.condemned ||= new Set()).add(id); }
   /** Compile one waiting shader. Call on quiet frames; returns true when all are done. */
   warm(first = []) {
     for (const id of [...first, ...SCENES.map((s) => s.id)]) {
       const key = byId[id]?.shader || id;
       if (byId[id] && !this.scenePrograms.has(key)) { this.program(byId[id]); return false; }
+      if (byId[id]?.skin && !this.warmed?.has(id)) { (this.warmed ||= new Set()).add(id); this.skin(byId[id]); return false; }
     }
     let done = true;
     for (const p of this.scenePrograms.values()) if (!p.ready() && !p.failed) done = false;
@@ -410,14 +462,14 @@ export class Engine {
       if (look.freeze && this.drawn) { /* hold the last picture */ } else {
         this.drawn = this.drawLayer(look.layer, 'A', sig, common);
         const hasB = look.from && look.mix < 1 && this.drawLayer(look.from, 'B', sig, common);
-        const post = look.post, k = sig.dt * 60;
+        const post = look.post, trip = look.trip || NONE, k = sig.dt * 60;
         const lamp = look.lamp || [1.2 * Math.sin(sig.flow * 0.5), 0.6 * Math.cos(sig.flow * 0.37)];
         for (const v of this.views) {
           const s = this.surf.get(v.id), vu = this.viewUniforms(v);
           g.bind(s.fb.write);
           this.pCombine.use({
             ...common, ...vu, uSeed: look.layer.seed, uA: s.settled || s.A, uB2: hasB ? s.B : null, uPrev: s.fb.read, uUseA: s.useA || [1, 1], uUseB: s.useB || [1, 1],
-            uTexA: [s.w * (s.useA?.[0] || 1), s.h * (s.useA?.[1] || 1)], uHasB: hasB ? 1 : 0, uMix: look.mix, uWipe: look.wipe || 0, ...this.front(look, v), uDecay: Math.pow(post.trail, k), uZoom: post.zoom * k, uSpin: post.spin * k,
+            uTexA: [s.w * (s.useA?.[0] || 1), s.h * (s.useA?.[1] || 1)], uHasB: hasB ? 1 : 0, uMix: look.mix, uWipe: look.wipe || 0, ...this.front(look, v), uK60: Math.min(k, 3), uMany: this.views.length > 1 ? 1 : 0, uTripA: trip.a, uTripB: trip.b, uTripC: [trip.t, trip.breath, trip.fold, trip.sides], uDecay: Math.pow(trip.a[1] > 0.003 ? Math.max(post.trail, trip.trail) : post.trail, k), uZoom: post.zoom * k, uSpin: post.spin * k,
             uSharp: (s.useA?.[0] || 1) < 0.98 ? 0.55 : 0, uOver: [look.over[0], look.over[1] * this.mixOf(look, 'marks'), look.over[2], look.over[3] * this.mixOf(look, 'marks')], uLampP: lamp, uFold: look.fold || 0,
           });
           g.quad(); s.fb.swap();

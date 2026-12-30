@@ -34,7 +34,7 @@ export class Meter {
     this.at = new Int32Array(this.R);
     this.last = [0, 0, 0.33]; this.t = 0; this.n = 0;
     this.bpm = 0; this.beatPos = 0; this.bar = 4; this.one = 0; this.conf = 0; this.sure = 0;
-    this.off = 0; this.age = 0; this.seen = []; this.metreVote = 0; this.oneVote = 0; this.map = null; this.heard = 0;
+    this.off = 0; this.age = 0; this.floating = 0; this.seen = []; this.metreVote = 0; this.oneVote = 0; this.map = null; this.heard = 0;
   }
 
   /** One guess from the network, for time t in seconds. */
@@ -106,7 +106,7 @@ export class Meter {
       // The evidence points somewhere else. Small slips are pulled in; a different tempo or
       // the other side of the beat has to insist for a moment, longer once we are settled.
       this.off += good;
-      if (this.off > (this.age > 12 ? 26 : 13) * this.opts.patience * Math.min(1.4, T / 0.5)) {
+      if (this.off > (this.age > 12 ? 26 : 13) * this.opts.patience * Math.min(1.4, T / 0.5) * (this.floating ? 9 : 1)) {
         const before = this.bpm; this.beatPos = Math.round(this.beatPos - m.phase) + m.phase; this.bpm = m.bpm; this.seen = []; this.off = 0;
         if (Math.abs(before / m.bpm - 1) > 0.045) { this.age = 0; this.onjump?.(m.bpm, before); }
         this.one = mod(Math.round(this.beatPos - m.barPos), m.metre); this.bar = m.metre;
@@ -147,10 +147,16 @@ export class Meter {
     const slow = fit(40, 0.965), quick = fit(9, 0.8); if (!quick || !slow) return;
     const f = slow.e < quick.e + 0.006 || S.length < 9 ? slow : quick; this.loose = f.e;
     if (Math.abs(f.T / T - 1) > 0.05) return;
-    this.bpm = lerp(this.bpm, 60 / f.T, 0.5);
+    if (this.floating) { const k = 60 / f.T / this.floating; if (Math.abs(k - 1) > 0.012) return; } // a pad cannot tell the time; the record is still running at the speed it was
+    this.bpm = lerp(this.bpm, 60 / f.T, this.floating ? 0.12 : 0.5);
     const want = passed + (t - f.at) / f.T, err = want - this.beatPos;
-    if (Math.abs(err) < 0.2) this.beatPos += err * 0.5;
+    if (Math.abs(err) < 0.2) this.beatPos += err * (this.floating ? 0.15 : 0.5);
   }
+
+  /** The floor has dropped out: keep the tempo it had. Call with false when it is back. */
+  float(on) { if (!!this.floating === on) return; this.floating = on && this.age > 6 ? this.bpm : 0; this.off = 0; if (!on) this.seen = this.seen.slice(-6); }
+  /** The beat is here, now. */
+  strike(t) { const p = this.beatAt(t), n = Math.round(p); this.beatPos += n - p; this.seen = []; this.off = 0; return n; }
 
   beatAt(t) { return this.beatPos + ((t - this.t) * this.bpm) / 60; }
 }

@@ -1,4 +1,7 @@
-import { hunt, leviathan } from './bodies.js';
+import { hunt } from './bodies.js';
+import { leviathan, nest } from './wild.js';
+import { dragon, kraken, whale } from './deep.js';
+import { garden, moths, watchers } from './lands.js';
 import { medusa } from './creatures.js';
 import { cathedral, kinetic, tunnel } from './architecture.js';
 import { ferro, fractal, singularity, storm } from './matter.js';
@@ -12,7 +15,8 @@ export const SCENES = [
   temple, kathak, garba, bhangra, filmi,
   tango, velvet, oasis, strut, duende, silk, afterhours, crew,
   chrome, twins, halo, aerial, plumes, revue, cabaret, heels, fuego, masque,
-  colossus, visage, hunt, leviathan, medusa,
+  leviathan, nest, dragon, kraken, whale, garden, moths, watchers,
+  colossus, visage, hunt, medusa,
   ricochet, collapse, kinetic, cathedral, tunnel,
   swarm, fluid, ferro, coral, storm, singularity, fractal,
   lasers, optic, signal, ridges, hyperbolic,
@@ -21,7 +25,8 @@ export const GROUPS = [
   { name: 'Indian', ids: ['temple', 'kathak', 'garba', 'bhangra', 'filmi'] },
   { name: 'Slow burn', ids: ['tango', 'velvet', 'oasis', 'strut', 'duende', 'silk', 'afterhours'] },
   { name: 'Late show', ids: ['chrome', 'twins', 'halo', 'aerial', 'plumes', 'revue', 'cabaret', 'heels', 'fuego', 'masque'] },
-  { name: 'Figures', ids: ['crew', 'colossus', 'visage', 'hunt', 'leviathan', 'medusa'] },
+  { name: 'Creatures', ids: ['leviathan', 'nest', 'dragon', 'kraken', 'whale', 'garden', 'moths', 'watchers', 'medusa', 'hunt'] },
+  { name: 'Figures', ids: ['crew', 'colossus', 'visage'] },
   { name: 'Architecture', ids: ['ricochet', 'collapse', 'kinetic', 'cathedral', 'tunnel'] },
   { name: 'Matter', ids: ['swarm', 'fluid', 'ferro', 'coral', 'storm', 'singularity', 'fractal'] },
   { name: 'Light', ids: ['lasers', 'optic', 'signal', 'ridges', 'hyperbolic'] },
@@ -34,7 +39,8 @@ export const KNOBS = {
   colossus: [[9, 'Lamp angle']],
   visage: [[3, 'Turn'], [9, 'Lamp angle']],
   hunt: [[2, 'Animal'], [0, 'Material'], [1, 'Backdrop'], [3, 'Pack size']],
-  leviathan: [[0, 'Material'], [1, 'Backdrop'], [2, 'Girth'], [3, 'Coils']],
+  leviathan: [[1, 'Pattern'], [2, 'Girth'], [3, 'Length'], [0, 'Crest']],
+  nest: [[1, 'Patterns'], [3, 'How many'], [2, 'Girth']],
   medusa: [[1, 'How many'], [2, 'Tint']],
   ricochet: [[0, 'Material'], [1, 'Balls or cubes'], [2, 'How many'], [6, 'Tiles']],
   collapse: [[0, 'Material'], [1, 'Shard size']],

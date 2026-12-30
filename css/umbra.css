@@ -141,6 +141,9 @@ h2 { font-size: 17px; font-weight: 640; font-stretch: 108%; margin: 26px 0 10px;
 #mix { position: sticky; top: 0; z-index: 3; background: #000; padding: 10px 0 12px; margin-bottom: -10px; }
 #mix p { color: var(--soft); font-size: 15px; margin-bottom: 10px; } #mix p b { color: var(--ink); font-size: 28px; font-weight: 760; font-stretch: 125%; letter-spacing: -.02em; }
 .chip.plain { padding: 0 16px; } .chip[aria-pressed=true] { background: var(--ink); color: #000; }
+.cast { display: grid; gap: 8px; }
+.chip.cast { display: flex; width: 100%; min-height: 56px; border-radius: 16px; font-size: 17px; text-align: left; } .chip.cast b { flex: 1; font-weight: 640; } .chip.cast small { font-size: 14px; opacity: .7; }
+.chip.cast .lamp { width: 14px; height: 14px; border-radius: 7px; border: 2px solid currentColor; background: transparent; } .chip.cast[aria-checked=true] .lamp { background: currentColor; } .chip.cast[aria-checked=false] { opacity: .62; }
 .picking .play { position: relative; } .picking .play b { margin-bottom: 2px; }
 .scene .tick { position: absolute; right: 8px; top: 8px; width: 30px; height: 30px; border-radius: 50%; background: var(--key); box-shadow: 0 0 0 2px #000; }
 .scene .tick::after { content: ''; position: absolute; left: 11px; top: 6px; width: 7px; height: 13px; border: solid #000; border-width: 0 3px 3px 0; transform: rotate(42deg); }
